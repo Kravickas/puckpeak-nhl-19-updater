@@ -2,6 +2,16 @@
 
 What changed in each version, for players.
 
+## 1.03.1 (2026-12-13)
+
+One fix for replays. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
+
+### Fixed
+
+- **Replays open for everyone.** In 1.03.0 a finished match's **Replay** said "No replay for this match" unless an
+  online game happened to be on the ice while the app was open. The app now asks the server where the replays are
+  kept when you open one, so every recorded match plays, the ones played before this update included.
+
 ## 1.03.0 (2026-12-13)
 
 Live scores and a moving rink for the online games being played, replays of every game, a new look, fixes from the 1.02

@@ -1272,6 +1272,22 @@ class MultiplayerCtl(Part):
               and isinstance(store.get('pin'), str) and RUP.PIN.match(store['pin']))
         self.replay_store = {'url': store['url'], 'pin': store['pin'].lower()} if ok else None
 
+    def _store_now(self):
+        """The replay store's {url, pin}. The live poll learns it, but that poll runs only while a game is on the ice, so
+        a replay opened with no game live (1.03.0: "No replay for this match" for everyone but the owner) asks the live
+        answer once for it here. None when the server does not say."""
+        with self.mlock:
+            store = self.replay_store
+        if store is not None:
+            return store
+        try:
+            got = self.client().live()
+        except Exception:   # noqa: BLE001 - server down, refused, old server: no store this time
+            return None
+        with self.mlock:
+            self._store_remember(got.get('replay') if isinstance(got, dict) else None)
+            return self.replay_store
+
     def _replay_ticket(self, ticket):
         """A2: a live match's frames ticket (the state or link answer's `replay_ticket`) starts the uploader while
         sharing is on and a frame source exists. No ticket (the match is over), sharing off or no source stops it; the
@@ -1388,8 +1404,7 @@ class MultiplayerCtl(Part):
                     os.remove(path)
                 except OSError:
                     pass
-        with self.mlock:
-            store = self.replay_store
+        store = self._store_now()
         if store is None:
             return {'ok': False}
         try:

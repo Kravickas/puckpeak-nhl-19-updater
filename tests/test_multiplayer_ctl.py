@@ -3676,6 +3676,38 @@ def test_an_online_replay_is_fetched_once_cached_and_rechecked(mp, tmp_path, mon
     assert mp.replay_get(4244) == {'ok': False}
 
 
+def test_a_replay_opened_with_no_game_live_asks_the_server_where_the_store_is(mp, tmp_path, monkeypatch):
+    # 1.03.0: the store's address came only from the live poll (games on the ice), so a player opening a replay with
+    # no game live got "No replay for this match"
+    import gzip
+    import json
+    import overtime_roster.app.replayup as RUP
+    doc = {'v': 1, 'kind': 'online', 'teams': {'home': 'LAS', 'away': 'MTL'}, 'score': [3, 1], 'start': 1, 'end': 2,
+           'date': 3, 'goals': [], 'puck': [], 'skaters': [], 'heat': {}}
+    raw = gzip.compress(json.dumps(doc).encode())
+    mp.replay_cache = str(tmp_path / 'cache')
+    asked = []
+
+    def live():
+        asked.append(1)
+        return {'live': [], 'every': 5, 'replay': {'url': 'https://store.example:42273', 'pin': 'AB' * 32}}
+    mp.service.live = live
+    seen = []
+    monkeypatch.setattr(RUP, 'pinned_call', lambda url, pin, m, path, **k: (seen.append((url, pin, path)), (200, raw))[1])
+    got = mp.replay_get(4242)
+    assert got['ok'] is True and got['replay']['score'] == [3, 1]
+    assert seen == [('https://store.example:42273', 'ab' * 32, '/replay/4242')] and asked == [1]
+    assert mp.replay_get(4243)['ok'] is True and asked == [1]       # remembered: asked once
+    mp.replay_store = None
+    mp.service.live = lambda: {'live': []}                           # a server without a store: no replay, no fetch
+    assert mp.replay_get(4244) == {'ok': False} and len(seen) == 2
+
+    def down():
+        raise MC.LC.LobbyDown('down')
+    mp.service.live = down
+    assert mp.replay_get(4245) == {'ok': False}
+
+
 def test_a_connection_closed_by_an_old_server_sends_the_report_again_without_the_saves(mp, tmp_path, monkeypatch):
     """A server before 1.03 answers a big body with 413 before reading it and closes: the sender sees only that."""
     mounts = _saves(tmp_path, monkeypatch, mp, 'RosterCustom0')
