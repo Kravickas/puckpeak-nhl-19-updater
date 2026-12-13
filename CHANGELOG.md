@@ -2,6 +2,17 @@
 
 What changed in each version, for players.
 
+## 1.03.2 (2026-12-13)
+
+One fix for the European game. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
+
+### Fixed
+
+- **The European NHL 19 (CUSA11116) at 1.60 as the 5.05 backport works.** Its game files say "version 1.00" in
+  one place and "1.60" in another, so Overtime showed **Version 1.00, needs update** for a game that already is 1.60.
+  Overtime now reads it as 1.60, and Play starts it with the Overtime patch matched to those files.
+  A real 1.00 game still asks for the 1.60 update.
+
 ## 1.03.1 (2026-12-13)
 
 One fix for replays. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.

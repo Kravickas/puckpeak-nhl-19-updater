@@ -62,6 +62,7 @@ def start(emu_exe, game_dir, patch_file=None, running=None, popen=subprocess.Pop
     game = gamesetup.read_game(game_dir)
     if not game['ok']:
         raise LaunchError(f'cannot start {game_dir}: {game["problem"]}')
+    patch_file = backport_patch(emu_exe, game, patch_file)
     cwd = gamesetup.start_dir(emu_exe)
     if not cwd:
         raise LaunchError(f'shadPS4 cannot use the data folder {gamesetup.emu_user_dir(emu_exe)}: it reads the "user" '
@@ -98,6 +99,32 @@ def start(emu_exe, game_dir, patch_file=None, running=None, popen=subprocess.Pop
         gameicon.watch(proc, game_dir)
         title_watch(proc)           # the window reads NHL 19, not shadPS4's long title (first 15 s)
     return proc
+
+
+BACKPORT_XML = 'overtime-backport.xml'
+_APP_VER_ATTR = re.compile(r'AppVer="%s"' % re.escape(gamesetup.APP_VER))
+
+
+def backport_patch(emu_exe, game, patch_file=None):
+    """The patch file this start passes with -p. shadPS4 applies a block only when its AppVer equals the APP_VER in the
+    game's param.sfo, and Overtime's blocks say 01.60. A game read as 1.60 whose param.sfo says another APP_VER (the
+    EU 5.05 backport: APP_VER 01.00, VERSION 01.60; gamesetup.sfo_version) would start with no patch at all, so it gets
+    a copy of the patch it would load (`patch_file`, else the one in the emulator's patches folder) with that APP_VER,
+    in the app's folder. Only AppVer changes: the lines, and so the lobby fingerprint and online tag, stay the same.
+    Every other game, or no patch to copy: `patch_file` as given."""
+    raw = game.get('sfo_app_ver')
+    if not game.get('ok') or not raw or raw == gamesetup.APP_VER or not re.fullmatch(r'[0-9.]{1,8}', raw):
+        return patch_file
+    text = onlinetag.own_patch_text(emu_exe, patch_file)
+    if not text or not _APP_VER_ATTR.search(text):
+        return patch_file
+    out = paths.app_dir('match', BACKPORT_XML)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, 'w', encoding='utf-8', newline='') as f:
+        f.write(_APP_VER_ATTR.sub(f'AppVer="{raw}"', text))
+    log.info('Backport game (APP_VER %s, version %s): the patch goes with AppVer %s as %s', raw, game.get('app_ver'),
+             raw, out)
+    return out
 
 
 def host_overrides_file():

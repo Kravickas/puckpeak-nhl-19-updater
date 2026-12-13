@@ -414,7 +414,7 @@ def _title_of(folder, want_160):
     if not folder or not os.path.isfile(os.path.join(folder, 'eboot.bin')) or not _alone(folder):
         return None
     values = _sfo_values(folder)
-    if values.get('TITLE_ID') not in TITLE_IDS or (values.get('APP_VER') == APP_VER) != want_160:
+    if values.get('TITLE_ID') not in TITLE_IDS or (sfo_version(values) == APP_VER) != want_160:
         return None
     return values['TITLE_ID']
 
@@ -597,21 +597,35 @@ def install_dirs(user_dir):
     return out
 
 
+_VER = re.compile(r'\d{2}\.\d{2}')
+
+
+def sfo_version(values):
+    """The game's version from its param.sfo values: APP_VER, or VERSION when that is higher. The EU 1.60 as a 5.05
+    backport leaves it says APP_VER 01.00 and VERSION 01.60 while its eboot is the 1.60 one (the NHL 19 PC port reads
+    it the same way; players' reports 2026-12-13). A real 1.00 says 01.00 in both."""
+    app = values.get('APP_VER')
+    known = [v for v in (app, values.get('VERSION')) if isinstance(v, str) and _VER.fullmatch(v)]
+    return max(known) if known else app
+
+
 def read_game(game_dir):
-    """What a game folder holds: {'path', 'ok', 'title_id', 'app_ver', 'problem', 'update', 'mixed'}; ok = NHL 19
-    CUSA11126 v1.60. With the update in a folder of its own beside the base (`-UPDATE` / `-patch`, either folder
-    picked), the version is the update's and 'update' names that folder. 'mixed' names a base and update of two regions
+    """What a game folder holds: {'path', 'ok', 'title_id', 'app_ver', 'sfo_app_ver', 'problem', 'update', 'mixed'};
+    ok = NHL 19 v1.60. 'app_ver' is sfo_version (what the checks use); 'sfo_app_ver' is APP_VER as written, which
+    shadPS4 matches each patch block's AppVer against (launch.start retags the patch for a backport). With the update
+    in a folder of its own beside the base (`-UPDATE` / `-patch`, either folder picked), the version is the update's and 'update' names that folder. 'mixed' names a base and update of two regions
     (two_regions), '' otherwise: not a problem, but Play asks for the patch first (1.03 R1)."""
     base, update = gamefiles.roots(game_dir)
-    info = {'path': game_dir, 'ok': False, 'title_id': None, 'app_ver': None, 'problem': None, 'update': update,
-            'mixed': ''}
+    info = {'path': game_dir, 'ok': False, 'title_id': None, 'app_ver': None, 'sfo_app_ver': None, 'problem': None,
+            'update': update, 'mixed': ''}
     game_dir = update or base
     try:
         values = {e.key: e.value for e in sfo.parse(_read(os.path.join(game_dir, 'sce_sys', 'param.sfo')))}
     except (OSError, sfo.SfoError) as e:
         info['problem'] = f'no readable sce_sys\\param.sfo ({e})'
         return info
-    info['title_id'], info['app_ver'] = values.get('TITLE_ID'), values.get('APP_VER')
+    info['title_id'], info['app_ver'] = values.get('TITLE_ID'), sfo_version(values)
+    info['sfo_app_ver'] = values.get('APP_VER')
     if update:
         info['mixed'] = two_regions(base_title(base), info['title_id'])
     if info['title_id'] not in TITLE_IDS:

@@ -15,8 +15,11 @@ LAUNCHER_NAME = 'shadPS4QtLauncher.exe' if WIN else 'shadPS4QtLauncher'
 EMU_BYTES = b'MZ' if WIN else b'\x7fELF'
 
 
-def _sfo(title_id='CUSA11126', app_ver='01.60'):
-    return sfo.build([sfo.Entry('APP_VER', sfo.FMT_UTF8, app_ver, 8), sfo.Entry('TITLE_ID', sfo.FMT_UTF8, title_id, 12)])
+def _sfo(title_id='CUSA11126', app_ver='01.60', version=None):
+    entries = [sfo.Entry('APP_VER', sfo.FMT_UTF8, app_ver, 8), sfo.Entry('TITLE_ID', sfo.FMT_UTF8, title_id, 12)]
+    if version is not None:
+        entries.append(sfo.Entry('VERSION', sfo.FMT_UTF8, version, 8))
+    return sfo.build(entries)
 
 
 def _game(root, name='NHL 19', **kw):
@@ -432,6 +435,55 @@ def test_launch_command_and_refusals(world):
     bad = _game(world['tmp'], 'Other', title_id='CUSA00001')
     with pytest.raises(launch.LaunchError):
         launch.start(str(world['emu']), str(bad), running=lambda: False, popen=None)
+
+
+def test_the_eu_backport_reads_as_1_60_and_a_real_1_00_does_not(tmp_path):
+    # the EU 1.60 as a 5.05 backport leaves it: APP_VER 01.00, VERSION 01.60 (players 2026-12-13: "Version 1.00")
+    eu = gamesetup.read_game(str(_game(tmp_path, 'EU', title_id='CUSA11116', app_ver='01.00', version='01.60')))
+    assert eu['ok'] and eu['app_ver'] == '01.60' and eu['sfo_app_ver'] == '01.00' and eu['problem'] is None
+    us = gamesetup.read_game(str(_game(tmp_path, 'US', app_ver='01.60', version='01.00')))     # as the US 1.60 says
+    assert us['ok'] and us['app_ver'] == us['sfo_app_ver'] == '01.60'
+    for name, ver in (('Base', '01.00'), ('Bare', None)):
+        old = gamesetup.read_game(str(_game(tmp_path, name, app_ver='01.00', version=ver)))
+        assert not old['ok'] and old['app_ver'] == '01.00' and '01.60' in old['problem']
+    odd = gamesetup.read_game(str(_game(tmp_path, 'Odd', app_ver='01.00', version='garbage')))
+    assert not odd['ok'] and odd['app_ver'] == '01.00'
+
+
+def test_a_backport_update_beside_its_base_pairs(tmp_path):
+    base = _game(tmp_path, 'EU', title_id='CUSA11116', app_ver='01.00', version='01.00')
+    update = _game(tmp_path, 'EU-patch', title_id='CUSA11116', app_ver='01.00', version='01.60')
+    info = gamesetup.read_game(str(base))
+    assert info['ok'] and info['update'] == str(update) and info['sfo_app_ver'] == '01.00'
+
+
+def _backport_start(world, patch_file=None):
+    calls = []
+    launch.start(str(world['emu']), str(world['game']), patch_file, running=lambda: False,
+                 popen=lambda cmd, **kw: calls.append(cmd) or 'proc')
+    return calls[0]
+
+
+def test_a_backport_starts_with_the_patch_retagged_to_its_app_ver(world):
+    # shadPS4 applies a block only when AppVer = the param.sfo APP_VER: on the backport (01.00) Overtime's 01.60 blocks
+    # would all be skipped, so Play passes a copy with AppVer 01.00 (-p); lines and fingerprint stay the same
+    gamesetup.install(str(world['emu']), xmlpatch.build('localhost'), running=lambda: False)
+    installed = gamesetup.installed_patch()
+    assert _backport_start(world) == [str(world['emu']), '-g', str(world['game'] / 'eboot.bin')]   # a US 1.60: as before
+    (world['game'] / 'sce_sys' / 'param.sfo').write_bytes(_sfo('CUSA11116', '01.00', '01.60'))
+    cmd = _backport_start(world)
+    assert cmd[:3] == [str(world['emu']), '-g', str(world['game'] / 'eboot.bin')] and cmd[3] == '-p'
+    text = open(cmd[4], encoding='utf-8', newline='').read()
+    assert 'AppVer="01.60"' not in text and text.count('AppVer="01.00"') == installed.count('AppVer="01.60"') > 0
+    assert text == installed.replace('AppVer="01.60"', 'AppVer="01.00"')
+    assert xmlpatch.netplay_fingerprint(text) == xmlpatch.netplay_fingerprint(installed)
+    assert gamesetup.installed_patch() == installed and gamesetup.status(str(world['emu']))['intact']   # untouched
+    match = world['tmp'] / 'match.xml'                                    # a lobby match's patch: retagged the same way
+    match.write_bytes(installed.encode('utf-8'))
+    cmd = _backport_start(world, str(match))
+    assert cmd[3] == '-p' and cmd[4] != os.path.abspath(str(match))
+    assert open(cmd[4], encoding='utf-8', newline='').read() == installed.replace('AppVer="01.60"', 'AppVer="01.00"')
+    assert match.read_bytes() == installed.encode('utf-8')
 
 
 def _cwd_of_play(world):
