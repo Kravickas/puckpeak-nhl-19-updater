@@ -165,7 +165,7 @@ def team_row(m, you, now):
             'team': True, 'sides': sides, 'players': [_side(p, r, you) for p in players], 'entry': None,
             'against': ', '.join(n for x in sides if not x['you'] for n in x['names']),
             'delta': (m.get('deltas') or {}).get(you) if mine is not None and r['status'] == H.CONFIRMED else None,
-            **live_of(m)}
+            **({'replay': True} if m.get('replay') else {}), **live_of(m)}     # 1.03.3: CHEL rows have replays too
 
 
 def player_row(row, you):

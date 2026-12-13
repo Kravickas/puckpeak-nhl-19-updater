@@ -2,6 +2,16 @@
 
 What changed in each version, for players.
 
+## 1.03.3 (2026-12-13)
+
+One fix for replays. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
+
+### Fixed
+
+- **CHEL games have a Replay button.** The server kept replays of World of Chel games such as Drop-in 3s and 6s, but
+  the Matches list showed the **Replay** button only on Versus games. CHEL games now have it too,
+  the ones played before this update included.
+
 ## 1.03.2 (2026-12-13)
 
 One fix for the European game. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
