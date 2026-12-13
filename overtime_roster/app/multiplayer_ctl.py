@@ -20,6 +20,7 @@ The History card (recent matches, the players table, a player's pop-up, "Enter r
 (`/api/history`, overtime_server/matches.py) drawn by history_view.py; it is fetched when the tab shows, every
 HISTORY_POLL seconds while it does, after the game closes and on every call that changes it.
 """
+import os
 import re
 import threading
 import time
@@ -29,7 +30,9 @@ from overtime_core import history as H, overlay, rules as RU, xmlpatch
 
 from .. import VERSION, hud
 from . import (boost, crashreport as CR, crossplay, emusettings, firstrun, gamelogs, gamesetup, history_view as HV, hostroster, jobs, keypress, launch,
-               lobby_client as LC, matchsetup, onlineemu, onlinetag, patch_ctl, paths, shadnet)
+               livegame, lobby_client as LC, matchsetup, onlineemu, onlinetag, patch_ctl, paths, shadnet)
+from . import careercheck
+from . import gamerec, replaylocal as RLOC, replayup as RUP
 from .registry import Part
 
 POLL = 3.0              # seconds between `state` asks while in a lobby
@@ -45,9 +48,17 @@ WATCH_POLL = 2.0
 APP_STOP_WINDOW = 120.0  # a Play game's end this soon after the app stopped NHL 19 for a lobby is that stop, not a game end
 EXIT_WAIT = 5.0         # seconds a closed lobby game's process gets to give its exit code (1.02 C6)
 UNHOOK_WAIT = 900.0     # seconds the hook's removal waits for a job writing the overlay (a Patch after the match)
+LIVE_POLL = 3.0         # seconds between live-score asks while a live row shows (1.03 L3; the server's `every` rules)
+LIVE_FRAMES_GAP = 0.8   # seconds between the page's frame asks (1.03 A4)
+LIVE_FRAMES_IDS = 20    # matches one frame ask carries at most
+LOCAL_VIEW_MS = 12000   # U7: the offline game's frames the Live view's look keeps (ms)
+LIVE_PACE = (2.0, 30.0)     # the bounds of a server's `every`
 LINK_POLL = 2.0         # seconds between link asks for a game started from Play (watch_open_link)
 LINK_STALE = 10.0       # ... figures older than this are an ended match's: no readout
 LAG_POLL = 10.0         # ... and with no corner readout (off, or Linux/macOS): the lag line's figures only, 1.01 O2
+# 1.03: seconds a Play game's score reader outlives its match's last fresh link figures (a gap in the game's reports, the
+# menus after the match); then it closes, and the next match gets a new one
+PLAY_LIVE_GRACE = 30.0
 LAG_PING = 200          # ms: the lag line's floor, NHL 19's NETWORK_STATISTIC_YELLOW_PING_TIMES (hud/anim.py PING_YELLOW;
                         # the corner readout draws it 'bad'), 1.01 O2
 WANT_ASKS, WANT_GAP = 4, 15  # after a game: how often the server is asked for an early end, seconds apart
@@ -167,6 +178,18 @@ ONLINE_READY = 'Online ready: Ready sets up each match by itself'
 CHEL_LEVEL_LABELS = {'stock': 'Stock (EA classes)', '99': '99 (max)'}   # 0.99.1: the Player stats choices
 
 
+def _held_reason(reason):
+    """An upload that ended this way is not tried again for the same match and seat (a refusal the store will repeat)."""
+    return isinstance(reason, str) and (reason.startswith('refused') or reason == 'certificate')
+
+
+def _ticket_key(ticket):
+    """(url, match, side) of a ticket, or None when it is not a dict."""
+    if not isinstance(ticket, dict):
+        return None
+    return (ticket.get('url'), ticket.get('match'), ticket.get('side'))
+
+
 class MultiplayerCtl(Part):
     SLICES = {'multiplayer': 'view'}
     CALLS = {'mp_set_name': 'set_name', 'mp_set_ext': 'set_ext', 'mp_set_press': 'set_press', 'mp_refresh': 'refresh',
@@ -177,11 +200,15 @@ class MultiplayerCtl(Part):
              'mp_history_player': 'history_player', 'mp_history_close': 'history_close',
              'mp_result_open': 'result_open', 'mp_result_close': 'result_close', 'mp_result': 'send_result',
              'mp_review_open': 'review_open', 'mp_review_close': 'review_close', 'mp_set_hidden': 'set_hidden',
-             'mp_set_hud': 'set_hud', 'mp_set_link': 'set_link', 'mp_say': 'say', 'mp_shadnet_signin': 'shadnet_signin',
+             'mp_set_hud': 'set_hud', 'mp_set_link': 'set_link', 'mp_set_live': 'set_live', 'mp_set_record': 'set_record',
+             'mp_set_you_hidden': 'set_you_hidden', 'mp_say': 'say', 'mp_shadnet_signin': 'shadnet_signin',
              'mp_shadnet_register': 'shadnet_register', 'mp_shadnet_create': 'shadnet_create',
              'mp_set_reports': 'set_reports', 'mp_reports_seen': 'notice_seen', 'mp_send_report': 'send_report',
              'mp_create_chel': 'create_chel',
-             'mp_side': 'set_side', 'mp_start': 'start_countdown', 'mp_dismiss_closed': 'dismiss_closed'}
+             'mp_side': 'set_side', 'mp_start': 'start_countdown', 'mp_dismiss_closed': 'dismiss_closed',
+             'mp_live_frames': 'live_frames', 'mp_replay_get': 'replay_get', 'mp_local_replays': 'local_replays',
+             'mp_local_replay': 'local_replay', 'mp_local_replay_delete': 'local_replay_delete',
+             'mp_local_live': 'local_live', 'mp_club_colours': 'club_colours'}
     TAB = 'multiplayer'
 
     def __init__(self, ctl):
@@ -199,10 +226,29 @@ class MultiplayerCtl(Part):
         self.press_title = prefs.get('press', True) is not False
         self.show_hud = prefs.get('hud', True) is not False     # the card and the chat over the game
         self.show_link = prefs.get('link', True) is not False   # the connection readout in the game's corner
+        self.share_live = prefs.get('live', True) is not False  # 1.03 L5: my online matches' live score goes to the server
+        self.record_local = prefs.get('record', True) is not False  # 1.03 A3: my offline games recorded on this PC
+        self.you_hidden = prefs.get('you_hidden') is True   # 1.03: column 1 folded to a rail (the window keeps no storage)
+        self.own_sampler = self.own_tap = None     # 1.03 A1: the sampler this app made for an upload (_own_frames)
+        self.live_reader = None     # 1.03 L1: the score reader of the lobby game this app started (livegame.Reader)
+        self.frame_source = None    # 1.03 A1: the positions source (livegame's sampler); None: no frames, no uploads
+        self.uploader = None        # 1.03 A2: the running online uploader (replayup.Uploader), if any
+        self.replay_held = None     # 1.03 A2: (url, match, side) a store refused for good: no new upload for it
+        self.replay_store = None    # 1.03 A4: the store's {url, pin} from the last live answer (`replay`)
+        self.live_frames_at = 0.0   # 1.03 A4: when the page last asked for frames (once per LIVE_FRAMES_GAP)
+        self.replay_dir = None      # 1.03 A3: the local replays folder (None: the app's replays folder)
+        self.local_game = None      # U7: the Play watch's offline recording (gamerec.LocalGame), for the Live view
+        self.local_view = None      # U7: {sampler, tap, puck, skaters}: the Live view's look at that game
+        self.replay_cache = None    # 1.03 A4: the online replays' cache folder (None: the app's cache folder)
+        self.live_for = None        # (code, token) of the lobby that started that game
+        self.live_matched = False   # the lobby's last answer says my match is on (the reader reads only then)
+        self.play_reader = None     # 1.03: the score reader of the current match of a game started from Play
         self.reports = prefs.get('reports') is True             # the player's answer: crash and early-end reports, yes or no
         self.reports_asked = prefs.get('reports_asked') is True  # the one-time question has been answered
         self.reports_seen = prefs.get('reports_seen') is True    # 1.01: the notice that reports are on was shown (reports_on)
+        self.saves_told = prefs.get('saves_told') is True        # 1.03: the notice that names the saves was shown
         self.report = {'busy': False, 'note': '', 'error': ''}  # the last report (manual, or automatic when it went)
+        self.saves_sent = None      # seam for tests: the file of the saves sent lately (None: the app's reports folder)
         self.hud = None
         self.link_shown = False     # the corner readout got figures (it gets None once the game stops running)
         self.open_link = None       # the thread showing the readout for a game started from Play (no lobby), 0.90.2
@@ -255,6 +301,7 @@ class MultiplayerCtl(Part):
                      'busy': False, 'review': None, 'seen': None, 'carded': None}   # the match history: the server's last answer, the
         # opened player, the open form, the opened review, and the newest confirmed match of mine already looked at
         # (`carded`: the newest one the HUD card was shown for)
+        self.live_feed = {'supported': True, 'every': LIVE_POLL}    # GET /api/lobbies/live (1.03 L3)
 
     # --- who I am ------------------------------------------------------------------------------------------------
     def ext(self):
@@ -274,9 +321,10 @@ class MultiplayerCtl(Part):
     def _remember(self):
         self.ctl.remember(multiplayer={'name': self.name, 'ext': self.typed_ext, 'press': self.press_title,
                                        'url': self.url_override, 'hud': self.show_hud,
-                                       'link': self.show_link, 'shadnet': self.checked,
+                                       'link': self.show_link, 'live': self.share_live, 'record': self.record_local,
+                                       'you_hidden': self.you_hidden, 'shadnet': self.checked,
                                        'reports': self.reports, 'reports_asked': self.reports_asked,
-                                       'reports_seen': self.reports_seen})
+                                       'reports_seen': self.reports_seen, 'saves_told': self.saves_told})
 
     def set_name(self, name):
         name = ' '.join(str(name or '').split())[:NAME_MAX]
@@ -679,7 +727,7 @@ class MultiplayerCtl(Part):
             self.code, self.token = lobby['code'], got['token']
             self.lobby, self.me = lobby, int(got.get('you', 0))
             self.error, self.down, self.game, self.launched_for = '', 0, None, None
-            self.closed, self.played_in = '', None
+            self.closed, self.played_in, self.live_matched = '', None, False
         self._changed()
         self._announce(lobby['code'], got['token'])
         self._ensure_poller()
@@ -1146,6 +1194,8 @@ class MultiplayerCtl(Part):
             return self._history_note('The history did not load: the server sent something else.')
         with self.mlock:
             self.hist.update(raw=raw, supported=True, error='')
+            if any('live_score' in m for m in raw['matches'] if isinstance(m, dict)):
+                self.live_feed['supported'] = True      # the server has the feed now (updated while the app ran)
             if self.hist['seen'] is None:           # the first look only sets the mark: old matches are not news
                 self.hist['seen'] = HV.latest_mine(raw)
             card = None
@@ -1160,6 +1210,282 @@ class MultiplayerCtl(Part):
         if card:
             self._hud_call('result', card)
         return None
+
+    def _live_wanted(self, playing):
+        """Ask for live scores now (1.03 L3)? The Online card shows, its history has a match on the ice, the server
+        has the feed, and no game of mine runs: not my lobby's game (`playing`) and no shadPS4 at all."""
+        with self.mlock:
+            raw = self.hist['raw']
+            wanted = (self.shown_now and not playing and self.hist['supported'] and self.live_feed['supported']
+                      and isinstance(raw, dict)
+                      and any(isinstance(m, dict) and 'live' in m for m in raw.get('matches') or ()))
+        return wanted and not self.running()
+
+    def _live_job(self):
+        """Ask for the live scores and put them on the history's live rows (`live_score`, as a 1.03 server's history
+        carries them). A failed ask keeps the rows as they were; a server without the feed (404) is asked no more
+        until its history carries a score."""
+        try:
+            got = self.client().live()
+        except LC.LobbyDown:
+            return None
+        except LC.LobbyRefused as err:
+            if err.status == 404:
+                with self.mlock:
+                    self.live_feed['supported'] = False
+            return None
+        rows = got.get('live') if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            return None
+        every = got.get('every')
+        scores = {r['match']: {k: v for k, v in r.items() if k != 'match'} for r in rows
+                  if isinstance(r, dict) and isinstance(r.get('match'), int)}
+        with self.mlock:
+            if isinstance(every, (int, float)) and not isinstance(every, bool) and LIVE_PACE[0] <= every <= LIVE_PACE[1]:
+                self.live_feed['every'] = float(every)
+            self._store_remember(got.get('replay') if isinstance(got, dict) else None)
+            raw = self.hist['raw']
+            if not isinstance(raw, dict) or not isinstance(raw.get('matches'), list):
+                return None
+            matches = []
+            for m in raw['matches']:
+                if isinstance(m, dict) and 'live' in m:
+                    m = {k: v for k, v in m.items() if k != 'live_score'}
+                    if m.get('id') in scores:
+                        m['live_score'] = scores[m['id']]
+                matches.append(m)
+            self.hist['raw'] = dict(raw, matches=matches)
+        self._changed()
+        return None
+
+    # --- 1.03 A: the moving rink's frames -------------------------------------------------------------------------------
+    def attach_frame_source(self, source):
+        """A1: the positions source (livegame's sampler, see replayup.FrameSource). None: no frames, no uploads."""
+        with self.mlock:
+            self.frame_source = source
+        if source is None:
+            self._replay_stop()
+
+    def _store_remember(self, store):
+        """A4: the replay store's {url, pin} from a live answer (`replay`), checked. Anything else forgets it."""
+        ok = (isinstance(store, dict) and isinstance(store.get('url'), str) and store['url'].startswith('https://')
+              and isinstance(store.get('pin'), str) and RUP.PIN.match(store['pin']))
+        self.replay_store = {'url': store['url'], 'pin': store['pin'].lower()} if ok else None
+
+    def _replay_ticket(self, ticket):
+        """A2: a live match's frames ticket (the state or link answer's `replay_ticket`) starts the uploader while
+        sharing is on and a frame source exists. No ticket (the match is over), sharing off or no source stops it; the
+        same ticket keeps the running upload. Runs on its own thread: nothing here depends on the tab showing."""
+        sampler = None
+        with self.mlock:
+            up = self.uploader
+            if up is not None and not up.alive() and _held_reason(up.reason):
+                self.replay_held = _ticket_key(up.ticket)
+            if ticket is None:
+                self.replay_held = None
+            # the store refused this match and seat for good (403, 413, its cert): held like "no source", so the own
+            # sampler stops too, until an answer without a ticket (the match is over)
+            held = ticket is not None and self.replay_held is not None and _ticket_key(ticket) == self.replay_held
+            usable = ticket is not None and self.share_live and not held
+            source = (self.frame_source or self._own_frames()) if usable else None
+            if source is None:
+                self.uploader, stop = None, up
+                sampler, self.own_sampler, self.own_tap = self.own_sampler, None, None
+            elif up is not None and up.alive() and up.source is source and up.renew(ticket):
+                return                      # the same match and seat: a fresh exp, the same upload
+            else:
+                self.uploader, stop = None, up
+                try:
+                    self.uploader = RUP.Uploader(ticket, source).start()
+                except RUP.ReplayError:
+                    self.ctl.host.log('Multiplayer: a live match came with a frames ticket this app could not use.')
+        if stop is not None:
+            stop.stop('replaced' if ticket is not None else 'stopped')
+        if sampler is not None:
+            sampler.stop()
+
+    def _own_frames(self):
+        """A1 (under mlock): the positions of the game this app reads the live score of (the lobby game's reader, else
+        the Play game's): a Sampler on that reader and its tap, made once per reader. None without a reader."""
+        reader = self.live_reader or self.play_reader
+        if reader is None or reader.stopped or not livegame.available():
+            return None
+        if self.own_sampler is not None and self.own_sampler.reader is reader and not self.own_sampler.stopped:
+            return self.own_tap
+        if self.own_sampler is not None:
+            self.own_sampler.stop()
+        try:
+            self.own_sampler = livegame.Sampler(reader, log=self.ctl.host.log).start()
+        except Exception as err:    # noqa: BLE001 (no positions is no rink, never a broken watch)
+            jobs.log_block(err, 'Live positions')
+            self.own_sampler = self.own_tap = None
+            return None
+        self.own_tap = self.own_sampler.tap()
+        return self.own_tap
+
+    def _replay_stop(self):
+        self._replay_ticket(None)
+
+    def live_frames(self, since=0, ids=()):
+        """A4 (the page, at most once per LIVE_FRAMES_GAP seconds, only while a rink shows): the store's frames since
+        `since` (ms) for the given match ids, re-checked. {ok: false} on any failure; {ok: false, early: true} inside the
+        gap. Frames never go through the multiplayer slice."""
+        now = self.now()
+        with self.mlock:
+            if now - self.live_frames_at < LIVE_FRAMES_GAP:
+                return {'ok': False, 'early': True}
+            self.live_frames_at = now
+            phase = (self.game or {}).get('phase')
+            playing = bool(self.code) and (self.show_hud or self.show_link) and phase in ('running', 'rematch')
+            store = self.replay_store
+        if store is None or not self._live_wanted(playing):
+            return {'ok': False}
+        if not isinstance(since, int) or isinstance(since, bool) or not 0 <= since <= 10 ** 15:
+            return {'ok': False}
+        ids = [i for i in (ids if isinstance(ids, (list, tuple)) else ())
+               if RUP.valid_int(i, 1, 10 ** 12)][:LIVE_FRAMES_IDS]
+        if not ids:
+            return {'ok': False}
+        try:
+            return self._live_answer(RUP.fetch_live(store['url'], store['pin'], since, ids))
+        except Exception as err:    # noqa: BLE001 - the store down, a refusal, a bad answer: the page draws without frames
+            self.ctl.host.log('Multiplayer: live frames not read (%s).' % type(err).__name__)
+            return {'ok': False}
+
+    @staticmethod
+    def _live_answer(got):
+        if not isinstance(got, dict) or not RUP.valid_int(got.get('now'), 0, 10 ** 15):
+            raise RUP.ReplayError('live answer')
+        matches = got.get('matches')
+        if not isinstance(matches, dict):
+            raise RUP.ReplayError('live matches')
+        out = {}
+        for key, row in list(matches.items())[:LIVE_FRAMES_IDS]:
+            if not isinstance(key, str) or not key.isdigit() or not isinstance(row, dict):
+                continue
+            meta = RUP.clean_meta(row) or {}
+            out[str(int(key))] = dict(meta, puck=RUP.clean_puck(row.get('puck'), limit=600),
+                                      skaters=RUP.clean_skaters(row.get('skaters'), limit=600))
+        return {'ok': True, 'now': got['now'], 'matches': out}
+
+    def _replay_folder(self):
+        return self.replay_dir or paths.app_dir('replays')
+
+    def replay_get(self, match=None):
+        """A4: one online match's replay (the store's GET /replay/<match>), cached in the app's cache folder and
+        re-checked. {ok: false} when it cannot be had."""
+        if not RUP.valid_int(match, 1, 10 ** 12):
+            return {'ok': False}
+        folder = self.replay_cache or paths.app_dir(paths.CACHE, 'replays')
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, '%d.json.gz' % match)
+        if os.path.isfile(path):
+            try:
+                with open(path, 'rb') as fh:
+                    return {'ok': True, 'replay': RLOC.replay_bytes(fh.read())}
+            except (OSError, RUP.ReplayError):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        with self.mlock:
+            store = self.replay_store
+        if store is None:
+            return {'ok': False}
+        try:
+            status, raw = RUP.pinned_call(store['url'], store['pin'], 'GET', '/replay/%d' % match,
+                                          limit=RUP.MAX_REPLAY)
+            if status != 200:
+                return {'ok': False}
+            doc = RLOC.replay_bytes(raw)
+        except Exception:   # noqa: BLE001 - network, refusal, bad file: no replay this time
+            return {'ok': False}
+        tmp = path + '.part'
+        try:
+            with open(tmp, 'wb') as fh:
+                fh.write(raw)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+        return {'ok': True, 'replay': doc}
+
+    def _local_gone(self, local):
+        """U7: the Play watch let its offline recording go: the Live view's look at it goes too."""
+        with self.mlock:
+            if self.local_game is local:
+                self.local_game = None
+                self._local_view_drop()
+
+    def finish_local(self):
+        """The app is closing (its window): write the offline game being recorded now, as the end of the game would.
+        Without this the half-played game was lost with the process (owner 2026-12-13: a game played, no replay)."""
+        with self.mlock:
+            local = self.local_game
+        if local is not None:
+            self._local_gone(local)
+            local.close()
+
+    def _local_view_drop(self):
+        """(under mlock) The Live view's tap off the offline game's sampler."""
+        view, self.local_view = self.local_view, None
+        if view is not None:
+            view['sampler'].untap(view['tap'])
+
+    def club_colours(self):
+        """U8 (the page, once when the Live view opens; owner: "show the dots per team colors and show club icons on the
+        live rinks"): {ok, colours: {code: [primary, secondary, tertiary]}} from the open roster; {} without one (the
+        rinks keep the Home and Away colours)."""
+        rail = self.ctl.parts.get('rail') if isinstance(getattr(self.ctl, 'parts', None), dict) else None
+        try:
+            return {'ok': True, 'colours': rail.club_colours() if rail is not None else {}}
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            return {'ok': True, 'colours': {}}
+
+    def local_live(self, since=0):
+        """U7 (the page, about once a second while the Live view shows; owner 2026-12-13: "show live offline game so i
+        know it works"): this PC's offline game while it is played, from the offline recording's sampler. Nothing goes
+        to a server. {ok, on: false} when no offline game is on; else {ok, on, now (ms), match}, the match as one of
+        live_frames' (meta, puck and skater frames after `since`, re-checked)."""
+        if not isinstance(since, int) or isinstance(since, bool) or not 0 <= since <= 10 ** 15:
+            return {'ok': False}
+        with self.mlock:
+            game = self.local_game
+            sampler = game.sampler if game is not None else None
+            if sampler is None or sampler.stopped or not sampler.live():
+                self._local_view_drop()
+                return {'ok': True, 'on': False}
+            view = self.local_view
+            if view is None or view['sampler'] is not sampler:
+                self._local_view_drop()
+                view = self.local_view = {'sampler': sampler, 'tap': sampler.tap(), 'puck': [], 'skaters': []}
+            got = view['tap'].frames()
+            now = int(self.now() * 1000)
+            for kind in ('puck', 'skaters'):
+                view[kind] = [r for r in view[kind] + list(got.get(kind) or []) if r[0] > now - LOCAL_VIEW_MS]
+            puck = [r for r in view['puck'] if r[0] > since]
+            skaters = [r for r in view['skaters'] if r[0] > since]
+            meta = RUP.clean_meta(sampler.meta()) or {}
+        return {'ok': True, 'on': True, 'now': now,
+                'match': dict(meta, puck=RUP.clean_puck(puck, limit=600), skaters=RUP.clean_skaters(skaters, limit=600))}
+
+    def local_replays(self):
+        """A3: the offline replays on this PC, newest first ([{id, size, teams, score, date}])."""
+        try:
+            return {'ok': True, 'replays': RLOC.list_replays(self._replay_folder())}
+        except OSError:
+            return {'ok': False, 'replays': []}
+
+    def local_replay(self, replay_id=None):
+        try:
+            return {'ok': True, 'replay': RLOC.load_replay(self._replay_folder(), replay_id)}
+        except (OSError, RUP.ReplayError):
+            return {'ok': False}
+
+    def local_replay_delete(self, replay_id=None):
+        try:
+            return {'ok': RLOC.delete_replay(self._replay_folder(), replay_id)}
+        except (OSError, RUP.ReplayError):
+            return {'ok': False}
 
     def set_hud(self, on):
         """The card and the chat over the game on or off (the game's window only; nothing is ever drawn on the desktop)."""
@@ -1179,20 +1505,81 @@ class MultiplayerCtl(Part):
         self._changed()
         return {'ok': True}
 
-    def watch_open_link(self, proc):
+    def set_live(self, on):
+        """1.03 L5: my online matches' live score (score, period, clock, the teams) shared with the server, or not.
+        Off closes a running reader at once."""
+        with self.mlock:
+            self.share_live = bool(on)
+            self._remember()
+        if not on:
+            self._live_stop()
+            self._replay_stop()
+            with self.mlock:
+                reader, self.play_reader = self.play_reader, None
+            if reader is not None:
+                reader.close()      # the Play watch sees it closed and makes no new one while sharing is off
+        self._changed()
+        return {'ok': True}
+
+    def set_you_hidden(self, on):
+        """1.03: column 1 (You and pre-flight) folded to a slim rail, or shown; remembered with the other choices."""
+        with self.mlock:
+            self.you_hidden = bool(on)
+            self._remember()
+        self._changed()
+        return {'ok': True}
+
+    def set_record(self, on):
+        """1.03 A3: my offline games recorded on this PC, or not. Off ends a running recording (the Play watch writes
+        what it has and closes its reader on its next pass)."""
+        with self.mlock:
+            self.record_local = bool(on)
+            self._remember()
+        self._changed()
+        return {'ok': True}
+
+    def _live_stop(self, reader=None):
+        """Close the score reader (the given one only: a newer game's reader stays)."""
+        with self.mlock:
+            if reader is None or self.live_reader is reader:
+                reader, self.live_reader, self.live_for = self.live_reader, None, None
+        if reader is not None:
+            reader.close()
+
+    def _live_value(self, key):
+        """1.03 L1: (reader, my match's live score) for this state ask; the score is None while there is nothing to
+        send: sharing off, no reader (a game this app did not start, or not Windows), the lobby not matched (in the
+        last answer) or not the one that started the game, the game in its menus. The read runs outside the lock (a first look starts the reader's scan in its own thread)."""
+        with self.mlock:
+            on = self.share_live and self.live_matched and self.live_for == key
+            reader = self.live_reader if on else None
+        if reader is None:
+            return None, None
+        try:
+            live = reader.snapshot()
+        except Exception as err:    # noqa: BLE001 (a reader bug must never stop the lobby's own asks)
+            jobs.log_block(err, 'Live score reader')
+            self._live_stop(reader)
+            return None, None
+        if reader.stopped:          # it gave up (a failed read, nothing found): no quick asks for it any more
+            self._live_stop(reader)
+        return reader, live
+
+    def watch_open_link(self, proc, emu=None):
         """A game started from Play, not from a lobby (0.90.2, owner 2026-11-11): while it runs, the corner readout
         (ping, loss) of a match the game found itself, from the server's copy of the game's own link reports
         (POST /api/lobbies/link). Nothing shows outside a match: the server has no figures then. A lobby's own
         readout takes over while I am in one. 1.01 O2: the same figures feed the lag line, so it also runs with the
         readout off and where the corner cannot show (Linux, macOS), asking every LAG_POLL then. A watch still asleep
-        after its game ended (up to LAG_POLL) gives way: the new game gets its own, and the old one stops unseen."""
+        after its game ended (up to LAG_POLL) gives way: the new game gets its own, and the old one stops unseen.
+        1.03: the same asks carry the live score of the game's match (emu: the emulator, whose log names the eboot base)."""
         with self.mlock:
             old = self.open_link
             if old is not None and old.is_alive() and self.open_link_proc is not None \
                     and self.open_link_proc.poll() is None:
                 return
             replacing = old is not None and old.is_alive()
-            self.open_link = threading.Thread(target=self._open_link_loop, args=(proc, replacing), daemon=True,
+            self.open_link = threading.Thread(target=self._open_link_loop, args=(proc, replacing, emu), daemon=True,
                                               name='mp-link')
             self.open_link_proc = proc
             thread = self.open_link
@@ -1213,32 +1600,153 @@ class MultiplayerCtl(Part):
             with self.mlock:
                 self.peak_ping = max(self.peak_ping, int(ping))
 
-    def _open_link_loop(self, proc, replacing=False):
+    def _open_link_loop(self, proc, replacing=False, emu=None):
         shown = replacing           # an older watch may have left its game's figures in the corner: the first None hides
-        while proc.poll() is None:
-            with self.mlock:
-                readout = self.show_link and self.hud_ok()
-            self.sleep(LINK_POLL if readout else LAG_POLL)
-            with self.mlock:
-                if self.open_link is not None and self.open_link is not threading.current_thread():
-                    return          # a newer game's watch took over while this one slept: its corner, its figures
-                readout = self.show_link and self.hud_ok()
-                mine = not self.code                         # a lobby's poll shows (and notes) its own figures
-            ext = self.ext()[0] if mine else None
-            link = None
-            if ext:
-                try:
-                    link = self.client().link(ext)
-                except Exception:   # noqa: BLE001 - offline, an older server (404): no readout, try again
-                    link = None
-            if isinstance(link, dict) and float(link.get('age') or 0) > LINK_STALE:
-                link = None         # an earlier match's last figures (the server keeps them a while): back in the menus
-            self._note_link(link)
-            if readout and (link is not None or (shown and mine)):
-                self._hud_call('link', link)
-            shown = readout and link is not None    # turned off mid-game: set_link already hid the corner
+        st = {'reader': None, 'last': None, 'held': False, 'off': False}     # 1.03: this game's live score (_play_live)
+        local = None                # 1.03 A3: this run's offline games, recorded here (gamerec.LocalGame)
+        try:
+            while proc.poll() is None:
+                with self.mlock:
+                    readout = self.show_link and self.hud_ok()
+                self.sleep(LINK_POLL if readout or st['reader'] is not None else LAG_POLL)
+                with self.mlock:
+                    if self.open_link is not None and self.open_link is not threading.current_thread():
+                        return      # a newer game's watch took over while this one slept: its corner, its figures
+                    readout = self.show_link and self.hud_ok()
+                    mine = not self.code                         # a lobby's poll shows (and notes) its own figures
+                ext = self.ext()[0] if mine else None
+                live = self._play_live_value(st) if ext else None
+                link, sent, kept = None, False, None
+                if ext:
+                    try:
+                        if live is None:
+                            link = self.client().link(ext)
+                            if st['reader'] is None:
+                                self._replay_ticket(None)    # 1.03 A2: the match is over (its reader went): no upload
+                        else:
+                            got = self.client().link_live(ext, live)
+                            link, sent, kept = got.get('link'), True, got.get('live_ok')
+                            self._replay_ticket(got.get('replay_ticket'))    # 1.03 A2
+                    except Exception:   # noqa: BLE001 - offline, an older server (404): no readout, try again
+                        link = None
+                if isinstance(link, dict) and float(link.get('age') or 0) > LINK_STALE:
+                    link = None     # an earlier match's last figures (the server keeps them a while): back in the menus
+                self._note_link(link)
+                self._play_live(st, proc, emu, link is not None, sent, kept)
+                local = self._play_local(local, proc, emu, online=link is not None)
+                if readout and (link is not None or (shown and mine)):
+                    self._hud_call('link', link)
+                shown = readout and link is not None    # turned off mid-game: set_link already hid the corner
+        finally:
+            self._play_live_stop(st)
+            if local is not None:
+                self._local_gone(local)
+                local.close()
         if shown:
             self._hud_call('link', None, force=True)
+
+    def _play_live_value(self, st):
+        """1.03: the live score of a Play game's match for this link ask, or None: no reader (no match on, not Windows),
+        sharing off (set_live closed it), the reader gave up, or the game is in its menus."""
+        reader = st['reader']
+        with self.mlock:
+            if reader is None or self.play_reader is not reader or not self.share_live or reader.stopped:
+                return None
+        try:
+            return reader.snapshot()
+        except Exception as err:    # noqa: BLE001 (a reader bug must never stop the link asks)
+            jobs.log_block(err, 'Live score reader')
+            st['held'] = True       # not again in this match
+            self._play_live_stop(st)
+            return None
+
+    def _play_live(self, st, proc, emu, fresh, sent, kept):
+        """1.03 (owner: "what about the games not run from lobby"): the score reader of a game started from Play lives
+        per match. It is made when the server has fresh link figures of the game (a match is on: offline games have
+        none) and goes PLAY_LIVE_GRACE after the last ones, so the next match in the same emulator run gets a fresh
+        scan. One that gave up (nothing found, a failed read, a bug) is not made again until its match is over; an
+        older server (no `live_ok` in its answer) gets no score for the rest of the game."""
+        now = self.now()
+        if sent and kept is None:
+            self.ctl.host.log('Multiplayer: the server takes no live scores; no live score for this game.')
+            st['off'] = True
+            self._play_live_stop(st)
+            return
+        if fresh:
+            st['last'] = now
+        over = st['last'] is None or now - st['last'] > PLAY_LIVE_GRACE
+        reader = st['reader']
+        with self.mlock:
+            dropped = reader is not None and (not self.share_live or self.play_reader is not reader)
+        if reader is not None and reader.stopped:
+            if reader.stopped != 'closed':
+                st['held'] = True   # it gave up: each scan reads the guest heap, so not again in this match
+            self._play_live_stop(st)
+        elif reader is not None and (over or dropped):
+            self._play_live_stop(st)
+        if st['held'] and over:
+            st['held'] = False
+        if st['reader'] is None and fresh and not st['held'] and not st['off']:
+            self._play_live_start(st, proc, emu)
+
+    def _play_local(self, local, proc, emu, online):
+        """1.03 A3 (owner: offline games "also offline, kept locally"): one pass of this run's offline recording.
+        Made when recording is on and the live reader works here (Windows); the switch turned off closes it (what it
+        recorded is written). Returns the LocalGame to keep, or None."""
+        with self.mlock:
+            on = self.record_local and emu is not None and self._current_watch()
+        if not on or not livegame.available():
+            if local is not None:
+                self._local_gone(local)
+                local.close()
+            return None
+        if local is None:
+            local = gamerec.LocalGame(proc.pid, launch.log_path(emu), self._replay_folder(), log=self.ctl.host.log)
+            with self.mlock:
+                self.local_game = local
+        try:
+            local.poll(online=online)
+        except Exception as err:    # noqa: BLE001 (a recording bug must never stop the Play watch)
+            jobs.log_block(err, 'Offline replay')
+            local.held = True
+        return local
+
+    def _current_watch(self):
+        """This thread is the Play watch of the game now (a newer game's watch replaces an older one). Under mlock."""
+        return self.open_link is None or self.open_link is threading.current_thread()
+
+    def _play_live_start(self, st, proc, emu):
+        with self.mlock:
+            if not self.share_live or emu is None or not livegame.available() or not self._current_watch():
+                return
+        try:
+            reader = livegame.Reader(proc.pid, launch.log_path(emu), log=self.ctl.host.log)
+        except Exception as err:    # noqa: BLE001 (no reader is no live score, never a broken watch)
+            jobs.log_block(err, 'Live score reader')
+            st['held'] = True
+            return
+        with self.mlock:
+            # checked again where the reader takes its place: the switch may have gone off, or a newer game's watch
+            # replaced this one, while it was made (review of 05f98a6)
+            keep = self.share_live and self._current_watch()
+            old = self.play_reader if keep else None
+            if keep:
+                self.play_reader = reader
+        if not keep:
+            reader.close()
+            return
+        st['reader'] = reader
+        if old is not None:
+            old.close()             # an older game's watch that did not get to close its own
+
+    def _play_live_stop(self, st):
+        reader, st['reader'] = st['reader'], None
+        if reader is None:
+            return
+        with self.mlock:
+            if self.play_reader is reader:
+                self.play_reader = None
+        reader.close()
 
     def _hud_call(self, what, *args, force=False):
         """Hand something to the HUD (started on first use); a machine that cannot draw it, or an off switch, drops it.
@@ -1391,6 +1899,7 @@ class MultiplayerCtl(Part):
     def _left(self, note):
         with self.mlock:
             self.code = self.token = self.lobby = None
+            self.live_matched = False
             self.sent_roster = self.roster_note = None
             self.launched_for = None
             if self.game and self.game.get('phase') in ('failed', 'ended', 'rematch'):
@@ -1416,18 +1925,22 @@ class MultiplayerCtl(Part):
             self.poller.start()
 
     def _poll_loop(self):
-        last = last_history = 0.0
+        last = last_history = last_live = 0.0
         while True:
             with self.mlock:
                 in_lobby, shown, history_on = bool(self.code), self.shown_now, self.hist['supported']
                 phase = (self.game or {}).get('phase')
                 playing = in_lobby and (self.show_hud or self.show_link) and phase in ('running', 'rematch')
-                quick = playing or phase == 'ready'     # _ready waits on my stage
+                sharing = in_lobby and self.live_reader is not None and phase in ('running', 'rematch')
+                quick = playing or sharing or phase == 'ready'     # _ready waits on my stage; the score rides along
             if not in_lobby and not shown:
                 return
             if (shown or playing) and history_on and self.now() - last_history >= (HISTORY_POLL if shown else GAME_POLL):
                 last_history = self.now()
                 self._history_job()
+            if shown and self.now() - last_live >= self.live_feed['every'] and self._live_wanted(playing):
+                last_live = self.now()
+                self._live_job()
             every = (CHAT_POLL if quick else POLL) if in_lobby else LIST_POLL
             if self.now() - last >= every:
                 last = self.now()
@@ -1445,8 +1958,10 @@ class MultiplayerCtl(Part):
             self._lobbies()
             self._changed()
             return
+        reader, live = self._live_value((code, token))
         try:
-            lobby = self.client().state(code, token)
+            lobby = (self.client().state(code, token) if live is None else
+                     self.client().state(code, token, live=live))
         except LC.LobbyDown as err:
             with self.mlock:
                 self.down += 1
@@ -1467,6 +1982,9 @@ class MultiplayerCtl(Part):
             if _down_text(self.error):
                 self.error = ''
         self._apply(lobby)
+        if live is not None and 'live_ok' not in lobby:     # a server older than 1.03 takes no live score
+            self.ctl.host.log('Multiplayer: the server takes no live scores; the reader stops for this game.')
+            self._live_stop(reader)
         self._roster_watch()
 
     def _apply(self, lobby):
@@ -1477,6 +1995,7 @@ class MultiplayerCtl(Part):
                 return
             self.lobby = lobby
             self.me = int(lobby.get('you', self.me))
+            self._replay_ticket(lobby.get('replay_ticket'))    # 1.03 A2: no ticket in this answer: no upload
             key = (self.code, self.token)
             news = self._chat_news(key, lobby)
             # the server's live link figures (0.83.0 servers, while launching or matched); an older one sends none
@@ -1485,7 +2004,9 @@ class MultiplayerCtl(Part):
             self.link_shown = link not in (None, False)
             players = lobby.get('players') or []
             mine = players[self.me] if 0 <= self.me < len(players) and isinstance(players[self.me], dict) else {}
-            if mine.get('stage') == 'matched' or (lobby.get('state') == 'matched' and not self._benched(lobby)):
+            self.live_matched = (mine.get('stage') == 'matched' or
+                                 (lobby.get('state') == 'matched' and not self._benched(lobby)))
+            if self.live_matched:
                 self.played_in = key
             if lobby.get('state') in LAUNCHING and not self._benched(lobby):
                 if self.launched_for != key:
@@ -1846,11 +2367,16 @@ class MultiplayerCtl(Part):
             self._phase('running', manual=manual)
             self._hud_call('ping')
         proc, own = self.game_proc, True
-        while self.running():
-            # each look also reaps it (Linux/macOS list an unreaped process as running)
-            if proc is not None and _ended(proc) and own and self.running():
-                own = False     # it ended while NHL 19 runs on: a launcher (an AppImage unpacking itself), not the game
-            self.sleep(WATCH_POLL)
+        reader = self._live_start(emu, proc) if hooked else None
+        try:
+            while self.running():
+                # each look also reaps it (Linux/macOS list an unreaped process as running)
+                if proc is not None and _ended(proc) and own and self.running():
+                    own = False     # it ended while NHL 19 runs on: a launcher (an AppImage unpacking itself), not the game
+                self.sleep(WATCH_POLL)
+        finally:
+            if reader is not None:
+                self._live_stop(reader)
         self._phase('ended', 'NHL 19 closed.')
         self._spawn(self._history_job, 'mp-history')    # a result may have arrived while the game ran
         code = _exit_code(proc) if own else None
@@ -1858,6 +2384,24 @@ class MultiplayerCtl(Part):
             self.game_proc = None
         crashed = self.after_game(emu, 'lobby', exit_code=code)
         self._close_after_game(crashed=bool(crashed))
+
+    def _live_start(self, emu, proc):
+        """1.03 L1: a score reader for the lobby game this app just started (Windows, sharing on); it reads nothing
+        until the lobby says matched (_live_value). None when there is none."""
+        with self.mlock:
+            if not self.share_live or proc is None or not livegame.available():
+                return None
+            key = (self.code, self.token)
+        try:
+            reader = livegame.Reader(proc.pid, launch.log_path(emu), log=self.ctl.host.log)
+        except Exception as err:    # noqa: BLE001 (no reader is no live score, never a failed start)
+            jobs.log_block(err, 'Live score reader')
+            return None
+        with self.mlock:
+            old, self.live_reader, self.live_for = self.live_reader, reader, key
+        if old is not None:
+            old.close()
+        return reader
 
     def _close_after_game(self, crashed=False):
         """NHL 19 closed after this lobby's match was on (0.97.0, owner): the lobby has no use any more, so the app
@@ -1954,6 +2498,7 @@ class MultiplayerCtl(Part):
             return {'error': 'Pick yes or no.'}
         with self.mlock:
             self.reports, self.reports_asked = on, True
+            self.saves_told = self.saves_told or on     # the switch's text names the save files a report carries
             self._remember()
         self._changed()
         self._logs_changed()
@@ -1961,11 +2506,12 @@ class MultiplayerCtl(Part):
 
     def notice_seen(self):
         """The page drew the notice that reports are on (once, on any tab): from now on they go for a player who never
-        answered, until they turn them off."""
+        answered, until they turn them off. 1.03: the notice names the save files a report carries; a player with
+        reports on sees it once more (saves_told)."""
         with self.mlock:
-            if self.reports_seen:
+            if self.reports_seen and self.saves_told:
                 return {'ok': True}
-            self.reports_seen = True
+            self.reports_seen = self.saves_told = True
             self._remember()
         self._changed()
         self._logs_changed()
@@ -2065,7 +2611,7 @@ class MultiplayerCtl(Part):
                     return
             more = {'start': source, 'exit_code': exit_code, 'saves': CR.saves_in(text)}
             rid = self._send_report(reason, text, emu, game_dir, ext, match, more,
-                                    files=output if reason == 'crash' else None)
+                                    files=output if reason == 'crash' else None, saves=CR.mounts(text) if self.saves_told else None)
             self.ctl.host.log(f'Multiplayer: {reason} report sent ({rid}).')
             self._report_done(note=f'Report sent (id {rid}).')
             if reason == 'crash':   # with no kept log (entry None: its copy failed) the Help bar is still told
@@ -2096,18 +2642,52 @@ class MultiplayerCtl(Part):
     def _manual_job(self):
         emu, game_dir = self.ctl.setup.known_emulator(), self.ctl.game_dir
         try:
-            rid = self._send_report('manual', self._game_log(emu), emu, game_dir, self.ext()[0], self._known_match())
+            text = self._game_log(emu)
+            rid = self._send_report('manual', text, emu, game_dir, self.ext()[0], self._known_match(),
+                                    saves=CR.mounts(text) if self.saves_told else None)
             self._report_done(note=f'Report sent (id {rid}).')
         except CR.ReportError as err:
             self._report_done(error=str(err))
         except Exception as err:    # noqa: BLE001
             self._report_done(error=jobs.log_unexpected(err, 'Send a report'))
 
-    def _send_report(self, reason, text, emu, game_dir, ext, match, more=None, files=None, extra=None):
-        """extra: what scrub takes out (own_secrets of `emu` when None: its user folder and shadPS4's own folder)."""
+    def _send_report(self, reason, text, emu, game_dir, ext, match, more=None, files=None, extra=None, saves=None):
+        """extra: what scrub takes out (own_secrets of `emu` when None: its user folder and shadPS4's own folder).
+        saves: the save folders the game used (CR.mounts; 1.03): the ones not sent lately go in the report
+        (CR.pack_saves). A server before 1.03 says 413 to a body past its 2 MiB, before reading it, and closes, so
+        the sender sees the 413 (CR.TooBig) or only the closed connection (CR.Unreachable): a report with saves goes
+        again once without them (also on a 5xx: a proxy in front may say 502 for the 413). One without saves is
+        not tried again."""
         meta = CR.collect(emu, game_dir, text, ext=ext, match=match, more=more)
         extra = CR.own_secrets(emu) if extra is None else extra
-        return CR.send(self.url(), CR.build(reason, text, meta, extra=extra, files=files))
+        base = self.url()
+        pack = {'zip': None, 'sent': {}}
+        if saves:
+            try:
+                pack = CR.pack_saves(careercheck.saves_for(emu), saves, CR.load_sent(self._saves_sent()))
+                meta.update(pack['meta'])
+            except Exception as err:    # noqa: BLE001 (a save must never stop a report)
+                jobs.log_block(err, 'Packing the saves of a report')
+        body, kept = CR.build_report(reason, text, meta, extra=extra, files=files, saves=pack['zip'])
+        try:
+            rid = CR.send(base, body)
+        except (CR.TooBig, CR.Unreachable, CR.ServerError) as err:
+            if not kept:
+                raise
+            why = ('server before 1.03' if isinstance(err, CR.TooBig) else
+                   f'server error {err.code}' if isinstance(err, CR.ServerError) else
+                   'connection closed while sending them')
+            meta = CR.saves_not_sent(meta, why)
+            rid, kept = CR.send(base, CR.build(reason, text, meta, extra=extra, files=files)), False
+            self.ctl.host.log(f'Multiplayer: report {rid} went without the saves ({why}).')
+        if kept:
+            CR.remember_sent(self._saves_sent(), pack['sent'], rid)
+            self.ctl.host.log(f"Multiplayer: report {rid} has the saves {', '.join(pack['sent'].values())}.")
+        return rid
+
+    def _saves_sent(self):
+        """The file of the saves sent lately (CR.remember_sent): one save is not sent with every crash of a day."""
+        return self.saves_sent or paths.app_dir('reports', 'saves-sent.json')
 
     def _early_end(self, ext):
         """(True, match id) when the server says this ShadNet id's last match ended early and it is the match just
@@ -2192,10 +2772,13 @@ class MultiplayerCtl(Part):
             return {
                 'you': {'name': self.my_name(), 'name_from': 'typed' if self.name else 'game' if self.logged['npid'] else '',
                         'ext': ext, 'ext_from': source, 'ext_why': self.logged.get('why', ''), 'press': self.press_title,
+                        'hidden': self.you_hidden,
                         'presses': keypress.works(),
                         'shadnet': {'npid': self.logged.get('npid') or '', 'state': self.logged.get('state'),
                                     'ready': bool(self.logged.get('user_dir'))},
                         'hud': {'on': self.show_hud, 'link': self.show_link, 'available': self.hud_ok(),
+                                'live': self.share_live, 'live_available': livegame.available(),
+                                'record': self.record_local,
                                 'phrases': list(PHRASES)}},
                 'checks': self._checks_view(),
                 'lag': {'ping': self.peak_ping} if self.peak_ping >= LAG_PING else None,
@@ -2211,6 +2794,7 @@ class MultiplayerCtl(Part):
                 'game': self._game_view(lobby),
                 'history': self._history_view(),
                 'reports': {'on': self.reports_on(), 'asked': self.reports_asked, 'seen': self.reports_seen,
+                            'told': self.saves_told,
                             'busy': self.report['busy'], 'note': self.report['note'], 'error': self.report['error']},
                 'error': self.error,
                 'closed': self.closed,

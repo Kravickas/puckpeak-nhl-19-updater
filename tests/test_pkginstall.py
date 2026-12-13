@@ -175,7 +175,7 @@ def test_the_folder_a_game_pkg_made_before_counts_too(home):
     (home / 'dl').mkdir()
     pkg = _pkg(home / 'dl' / 'game.pkg')
     _install(pkg)
-    with pytest.raises(pkginstall.PkgError, match='the game itself, and NHL 19 is already in'):
+    with pytest.raises(pkginstall.PkgError, match='the game itself.*, and NHL 19 is already in'):
         _install(pkg)
     assert sorted(os.listdir(home / 'dl')) == ['CUSA11126', 'game.pkg']
 
@@ -221,14 +221,13 @@ def test_update_needs_the_game_first(home):
 
 
 @pytest.mark.parametrize('game, update', [('CUSA11116', 'CUSA11126'), ('CUSA11126', 'CUSA11116')])
-def test_the_other_regions_update_is_refused_before_anything_is_written(home, game, update):
-    """1.02 B1 (a tester's "it goes black and in some seconds turn off"): a European game got the North American
-    update; the two releases' archives differ."""
+def test_the_other_regions_update_goes_in(home, game, update):
+    """1.03 R1: a European game with the North American update played on 1.01 once patched; 1.02 refused that update
+    and a tester who had moved it away could not put it back. It goes in again, and the scan names the pair."""
     _game_files(home / game, '01.00', game)
-    tool = FakeTool(pkginstall.UPDATE)
-    with pytest.raises(pkginstall.PkgError, match=f'game in .* is the .* NHL 19 \\({game}\\).*Pick the {game} update'):
-        _install(_pkg(home / 'u.pkg', title=update), home / game, tool)
-    assert not (home / f'{game}-patch').exists() and not any(c[-1] != '--check-type' for c in tool.calls)
+    use, kind, info = _install(_pkg(home / 'u.pkg', title=update), home / game, FakeTool(pkginstall.UPDATE))
+    assert kind == pkginstall.UPDATE and info['ok'] and info['title_id'] == update and info['mixed']
+    assert (home / f'{game}-patch').is_dir()
 
 
 def test_the_same_regions_update_still_goes_in(home):
@@ -422,3 +421,64 @@ def test_macos_refuses_a_pkg_in_words(monkeypatch):
     monkeypatch.setattr(pkginstall, 'TOOL_URL', None)
     with pytest.raises(pkginstall.PkgError, match='cannot unpack a PKG on this system yet'):
         pkginstall.ensure_tool(opener=lambda url: io.BytesIO(b''))
+
+
+class LabelledTool(FakeTool):
+    """pkg_extractor on an update PKG labelled as a game (a player's 5.1 GB "game-UPDATE.pkg", 2026-12-12): the tool
+    reads it as the game (no -patch on the folder it writes), the files are the update's (or a whole game's)."""
+
+    def __init__(self, whole=False):
+        super().__init__(pkginstall.BASE)
+        self.whole = whole
+
+    def __call__(self, args, **kw):
+        if args[-1] == '--check-type':
+            return super().__call__(args, **kw)
+        out = pathlib.Path(args[2]) / pkginstall.title_of(args[1])
+        _game_files(out, '01.60')
+        (out / 'databigs').mkdir()
+        for name in ('boot.big', 'patch_inxp_56.big') + (('inxp_10.big',) if self.whole else ()):
+            (out / 'databigs' / name).write_bytes(b'x')
+
+        class Proc:
+            returncode = 0
+            stdout = io.StringIO(f'Extracting file 1 of 1 to {out}\n\nTHE END {args[1]}\n')
+
+            def communicate(self):
+                return self.stdout.read(), None
+
+            def wait(self):
+                return 0
+        return Proc()
+
+
+def test_an_update_pkg_labelled_as_a_game_goes_beside_the_game(home):
+    games = home / 'games'
+    _game_files(games / 'NHL 19', '01.00')
+    pkg = _full_pkg(home / 'game-UPDATE.pkg', category='gd', app_ver='01.60')
+    use, kind, game = _install(pkg, games / 'NHL 19', LabelledTool())
+    assert use == str(games / 'NHL 19') and kind == pkginstall.UPDATE
+    assert game['ok'] and game['update'] == str(games / 'NHL 19-patch')
+    assert sorted(os.listdir(games)) == ['NHL 19', 'NHL 19-patch']
+    assert not [n for n in os.listdir(games) + os.listdir(home) if n.startswith(pkginstall.SCRATCH)]
+
+
+def test_a_labelled_pkg_whose_files_are_not_the_update_installs_nothing(home):
+    games = home / 'games'
+    _game_files(games / 'NHL 19', '01.00')
+    pkg = _full_pkg(home / 'game-UPDATE.pkg', category='gd', app_ver='01.60')
+    with pytest.raises(pkginstall.PkgError, match='not the update 01.60 of CUSA11126 either. Nothing was installed'):
+        _install(pkg, games / 'NHL 19', LabelledTool(whole=True))
+    assert sorted(os.listdir(games)) == ['NHL 19']
+
+
+@pytest.mark.parametrize('case', ['big', '1.00'])
+def test_a_game_pkg_is_still_refused_and_says_what_it_carries(home, monkeypatch, case):
+    games = home / 'games'
+    _game_files(games / 'NHL 19', '01.00')
+    if case == 'big':
+        monkeypatch.setattr(pkginstall, 'UPDATE_MAX', 100)          # the size of a game
+    pkg = _full_pkg(home / 'game.pkg', category='gd', app_ver='01.60' if case == 'big' else '01.00')
+    with pytest.raises(pkginstall.PkgError, match=r'the game itself \(it says version 01\.(60|00), 0\.0 GB\)'):
+        _install(pkg, games / 'NHL 19', LabelledTool())
+    assert sorted(os.listdir(games)) == ['NHL 19']

@@ -302,7 +302,6 @@
 @media (prefers-reduced-motion: reduce) { .mp-live-dot { animation: none; } }
 .tab-multiplayer .mp-match.live { box-shadow: inset 3px 0 0 #ff3b4e; background: linear-gradient(90deg, rgba(255, 59, 78, .10), var(--tile) 40%); }
 .tab-multiplayer .mp-score.live { font-size: 15px; letter-spacing: .14em; color: #ff4d5e; }
-.tab-multiplayer .mp-live-head { color: #ff4d5e; }
 .tab-multiplayer .mp-ranks-note { padding: 2px 2px 0; }
 
 /* My games (0.90.2): record and form on top, then two columns (goals chart and rates | per game, me against them).
@@ -396,6 +395,27 @@
 .tab-multiplayer .mp-rule.mp-mode-pick { flex-direction: row; align-items: center; gap: 12px; align-self: flex-start; }
 .tab-multiplayer .mp-rule.off { opacity: .4; filter: grayscale(1); box-shadow: inset 3px 0 0 var(--text-off); }
 
+/* --- 1.03 (owner's step 1): column 1 folds to a slim rail; the rating is the first row of the one Online card ---------- */
+.tab-multiplayer .mp.you-hidden { grid-template-columns: 44px minmax(0, 1fr) minmax(460px, 680px); }
+.tab-multiplayer .mp.you-hidden.no-side { grid-template-columns: 44px minmax(0, 1fr); }
+.tab-multiplayer .mp-rail { display: none; }
+.tab-multiplayer .mp.you-hidden .mp-col-you > .card { display: none; }
+.tab-multiplayer .mp.you-hidden .mp-rail { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 6px 0 12px; background: var(--panel); cursor: pointer; }
+.tab-multiplayer .mp-rail:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
+.tab-multiplayer .mp-rail .btn { min-width: 0; width: 30px; padding: 0; }
+.tab-multiplayer .mp-rail-t { writing-mode: vertical-rl; transform: rotate(180deg); font-family: var(--font-head);
+  font-weight: 700; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); white-space: nowrap; }
+.tab-multiplayer .mp-rail .sp { flex: 1; }
+.tab-multiplayer .mp-rate { display: flex; flex-direction: column; gap: 7px; flex: none; }
+.tab-multiplayer .mp-rate-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.tab-multiplayer .mp-rate .mp-rating-n { font-size: 38px; margin-right: 2px; }
+.tab-multiplayer .mp-rate .mp-ico svg { width: 26px; height: 26px; }
+.tab-multiplayer .mp-rate .mp-delta { font-size: 14px; }
+.tab-multiplayer .mp-rate-bar { display: flex; align-items: center; gap: 12px; }
+.tab-multiplayer .mp-rate-bar .mp-progress { flex: 1; height: 5px; }
+.tab-multiplayer .mp-rate-bar .mp-rating-note { font-size: 12.5px; white-space: nowrap; }
+
 /* narrower windows: column 3 goes under the other two (rating and history side by side), then one column */
 @media (max-width: 1480px) {
   .tab-multiplayer .mp, .tab-multiplayer .mp.no-side { grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); grid-template-rows: none; }
@@ -403,11 +423,16 @@
   .tab-multiplayer .mp-col-side { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); align-items: start; }
   .tab-multiplayer .mp-col-side > .card.mp-card-fill { min-height: 0; }
   .tab-multiplayer .mp-hist-scroll { max-height: 460px; }
+  .tab-multiplayer .mp.you-hidden, .tab-multiplayer .mp.you-hidden.no-side { grid-template-columns: 44px minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
   .tab-multiplayer .mp, .tab-multiplayer .mp.no-side { grid-template-columns: minmax(0, 1fr); }
   .tab-multiplayer .mp-rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tab-multiplayer .mp-col-side { grid-template-columns: minmax(0, 1fr); }
+  /* one column: the folded column 1 is a bar across the top */
+  .tab-multiplayer .mp.you-hidden, .tab-multiplayer .mp.you-hidden.no-side { grid-template-columns: minmax(0, 1fr); }
+  .tab-multiplayer .mp.you-hidden .mp-rail { flex-direction: row; padding: 6px 12px; }
+  .tab-multiplayer .mp.you-hidden .mp-rail-t { writing-mode: horizontal-tb; transform: none; }
 }
 
 /* 0.96.0 CHEL lobby: the host's countdown and the game's path to the mode */
@@ -419,3 +444,151 @@
 .tab-multiplayer .mp-path-t { font-size: 12px; color: var(--text-soft); margin-right: 4px; }
 .tab-multiplayer .mp-path-step.pick { color: var(--caution); font-size: 17px; }
 .tab-multiplayer .mp-path-arrow { color: var(--text-soft); }
+
+/* --- Live view and replay window (liverink.js, replay.js): the Modal is portalled, so these are not under .tab-multiplayer */
+.lv-more { font-size: 12px; color: var(--text-3); }
+.lrink { position: relative; border: 1px solid var(--line-hi); border-radius: 10px; background: #0c1219; padding: 8px 10px 6px;
+  transition: opacity .4s ease; }
+.lrink.stale { opacity: .45; }
+.lrink.idle { opacity: .55; }
+.lrink-head { font-size: 13px; font-weight: 600; color: var(--text); min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrink-svg { display: block; width: 100%; height: auto; margin: 4px 0; }
+.lrink-msg { position: absolute; right: 12px; top: 8px; font-size: 12px; font-weight: 700; color: var(--caution); max-width: 60%; text-align: right; }
+.lrink.goal .lrink-msg { color: var(--gold); }
+.lrink-keys { font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.lrink-keys .mp-note { margin-left: 8px; }
+.k-home, .k-away { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 4px; }
+.k-home { background: var(--cyan); }
+.k-away { background: var(--accent); }
+.rk-ice { fill: #14202c; stroke: none; }
+.rk-red { stroke: #b3203a; stroke-width: .9; }
+.rk-blue { stroke: #2f6fb0; stroke-width: .9; }
+.rk-ring { fill: none; stroke: #7d2b36; stroke-width: .25; }
+.rk-dot { fill: #7d2b36; }
+.rk-goal { stroke: #d8dde3; stroke-width: .5; }
+.rk-crease { fill: rgba(73, 132, 196, .25); stroke: #2f6fb0; stroke-width: .3; }
+.rk-net { fill: #3a4450; stroke: #d8dde3; stroke-width: .3; transition: fill .2s; }
+.rk-net.lit { fill: var(--caution); }
+.rk-home { fill: var(--cyan); stroke: #0c1219; stroke-width: .35; }
+.rk-away { fill: var(--accent); stroke: #0c1219; stroke-width: .35; }
+.rk-goalie { fill: none !important; stroke-width: .9; }
+.rk-puck { fill: #111; stroke: #fff; stroke-width: .35; }
+/* 1.03 step 3: the puck's glow and the white ring on the skater who has it */
+.rk-hl { fill: none; stroke: #fff; stroke-width: .7; opacity: .95; }
+.rk-hl-glow { fill: #fff; opacity: .16; }
+.rk-puck-glow { fill: #fff; opacity: .28; }
+.rk-carrier { stroke: #fff !important; stroke-width: .6 !important; }
+.rk-heat.h-home { fill: var(--cyan); }
+.rk-heat.h-away { fill: var(--accent); }
+.rk-heat.h-both { fill: var(--caution); }
+.lv-local { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.lv-local-list { display: flex; flex-direction: column; gap: 4px; }
+.lv-local-row { display: flex; align-items: center; gap: 8px; }
+.lv-local-open { flex: 1; min-width: 0; text-align: left; display: flex; flex-direction: column; background: none; border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; color: var(--text-soft); cursor: pointer; }
+.lv-local-open:hover { border-color: var(--line-hi); }
+.lv-local-main { font-weight: 600; }
+.rp { min-width: 0; max-height: 70vh; overflow-y: auto; padding-right: 4px; }
+.rp-body { display: flex; flex-direction: column; gap: 10px; }
+.rp-head { font-size: 13px; color: var(--text); }
+.rp-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rp-grow { flex: 1; }
+.rp-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-bar { position: relative; height: 26px; cursor: pointer; touch-action: none; }
+.rp-rail, .rp-fill { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 2px; }
+.rp-rail { background: var(--line-hi); }
+.rp-fill { background: var(--bar); width: 0; }
+.rp-knob { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--text); }
+.rp-tick { position: absolute; top: 4px; width: 1px; height: 18px; background: var(--text-3); pointer-events: none; }
+.rp-goal { position: absolute; top: 2px; width: 10px; height: 22px; margin-left: -5px; padding: 0; border: none; border-radius: 3px;
+  cursor: pointer; background: var(--cyan); }
+.rp-goal.side-away { background: var(--accent); }
+.rp-goal:hover { outline: 2px solid var(--text); }
+.rp-ticks { font-size: 12px; }
+.rp-heat { display: flex; flex-direction: column; gap: 8px; }
+.rp-analysis { font-size: 12.5px; }
+.rp .lrink { max-width: 720px; width: 100%; margin: 0 auto; padding-top: 4px; }
+.rp .lrink-head { display: none; }
+
+/* --- 1.03 (owner's steps 2-3): the Live view is one row per live game with a small rink; a press makes it big. A replay of
+   my own match opens inside its row with that game's box score. ----------------------------------------------------------- */
+.tab-multiplayer .lv-rows { display: flex; flex-direction: column; gap: 6px; }
+.tab-multiplayer .lv-row { display: grid; grid-template-columns: 208px minmax(0, 1fr); align-items: center; cursor: pointer;
+  box-shadow: inset 3px 0 0 #ff3b4e; background: linear-gradient(90deg, rgba(255, 59, 78, .10), var(--tile) 40%); }
+.tab-multiplayer .lv-row:hover { outline: 1px solid var(--line-hi); outline-offset: -1px; }
+.tab-multiplayer .lv-row:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
+.tab-multiplayer .lv-row .mp-match.live { box-shadow: none; background: none; }
+.tab-multiplayer .lv-rink { margin: 6px 0 6px 11px; padding: 3px; border: 1px solid var(--line-hi); border-radius: 7px; background: #0c1219; }
+.tab-multiplayer .lv-rink .lrink-svg { margin: 0; }
+.tab-multiplayer .lv-row.stale .lv-rink { opacity: .45; }
+/* small rink: bigger dots so they read at this size */
+.tab-multiplayer .lv-row:not(.open) .rk-players circle { r: 3.1px; }
+.tab-multiplayer .lv-row:not(.open) .rk-players .rk-goalie { r: 3.6px; }
+.tab-multiplayer .lv-row:not(.open) .rk-players .rk-puck { r: 2px; stroke-width: .6; }
+.tab-multiplayer .lv-row:not(.open) .rk-players .rk-puck-glow { r: 4.6px; }
+.tab-multiplayer .lv-row:not(.open) .rk-players .rk-hl { r: 4.8px; }
+.tab-multiplayer .lv-row:not(.open) .rk-players .rk-hl-glow { r: 6.6px; }
+.tab-multiplayer .lv-row .lrink-keys { display: none; }
+.tab-multiplayer .lv-row .k-home, .tab-multiplayer .lv-row .k-away { margin-left: 0; }
+.tab-multiplayer .lv-row .mp-side .k-home, .tab-multiplayer .lv-row .mp-side .k-away { margin-right: 6px; }
+.tab-multiplayer .lv-row .mp-score { color: var(--text); }
+.tab-multiplayer .lv-row .mp-score.lv-score-teams { font-size: 15px; white-space: nowrap; }
+.tab-multiplayer .lv-row .mp-ago b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tab-multiplayer .lv-goal { font-size: 12px; font-weight: 700; color: var(--gold); }
+/* the opened row: the same rink, full width under the names */
+.tab-multiplayer .lv-row.open { grid-template-columns: minmax(0, 1fr); }
+.tab-multiplayer .lv-row.open .lv-rink { order: 2; margin: 0 10px 6px 13px; padding: 6px 8px; border-radius: 10px; }
+.tab-multiplayer .lv-row.open .lrink-keys { order: 3; display: flex; margin: 0 10px 8px 13px; }
+.tab-multiplayer .lv-row.open .lrink-keys .sp { flex: 1; }
+/* team numbers side by side: home's share in the home colour from the left (flip: the left side is away; flat: not known) */
+.tab-multiplayer .lv-stats { display: none; }
+.tab-multiplayer .open > .lv-stats { order: 5; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 10px 10px 13px; }
+.tab-multiplayer .lv-stat { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 8px;
+  padding: 5px 10px 7px; background: rgba(255, 255, 255, .045); }
+.tab-multiplayer .lv-stat b { font-size: 15px; font-weight: 700; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+.tab-multiplayer .lv-stat span { grid-column: 1 / -1; text-align: center; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--text-3); white-space: nowrap; }
+.tab-multiplayer .lv-stat i { height: 3px; background: var(--accent); display: block; }
+.tab-multiplayer .lv-stat i u { display: block; height: 100%; background: var(--cyan); box-shadow: 2px 0 0 #20252c; }
+.tab-multiplayer .lv-stat i:empty { background: var(--line-hi); }
+.tab-multiplayer .lv-stats.flip .lv-stat i { background: var(--cyan); }
+.tab-multiplayer .lv-stats.flip .lv-stat i u { background: var(--accent); }
+.tab-multiplayer .lv-stats.flat .lv-stat i { background: var(--line-hi); }
+.tab-multiplayer .lv-stats.flat .lv-stat i u { background: var(--text-2); }
+.tab-multiplayer .lv-stats.flip .lv-stat i:empty, .tab-multiplayer .lv-stats.flat .lv-stat i:empty { background: var(--line-hi); }
+/* U8: a live row in its clubs' colours (--th home, --ta away: the dots, goalie rings, keys and stat bars) and the
+   club badges at the ends the goalies defend */
+.tab-multiplayer .lv-row .rk-goalie.rk-home { stroke: var(--th, var(--cyan)); }
+.tab-multiplayer .lv-row .rk-goalie.rk-away { stroke: var(--ta, var(--accent)); }
+.tab-multiplayer .lv-row.clubs .rk-home { fill: var(--th); }
+.tab-multiplayer .lv-row.clubs .rk-away { fill: var(--ta); }
+.tab-multiplayer .lv-row.clubs .k-home { background: var(--th); }
+.tab-multiplayer .lv-row.clubs .k-away { background: var(--ta); }
+.tab-multiplayer .lv-stats.clubs .lv-stat i { background: var(--ta); }
+.tab-multiplayer .lv-stats.clubs .lv-stat i u { background: var(--th); }
+.tab-multiplayer .lv-stats.clubs .lv-stat i:empty { background: var(--line-hi); }
+.rk-badge.off { display: none; }
+.rk-badge circle { stroke-width: .9; opacity: .6; }
+.rk-badge text { font: 700 5.6px var(--font, sans-serif); text-anchor: middle; opacity: .8; }
+/* no live game: one quiet row */
+.tab-multiplayer .lv-row.lv-none { cursor: default; box-shadow: inset 3px 0 0 var(--text-off); background: var(--tile); }
+.tab-multiplayer .lv-row.lv-none:hover { outline: none; }
+.tab-multiplayer .lv-row.lv-none .lv-rink { opacity: .55; }
+.tab-multiplayer .lv-none-t { padding: 0 14px; }
+.tab-multiplayer .lv-none-t b { display: block; font-size: 15px; color: var(--text); }
+.tab-multiplayer .lv-none-t span { font-size: 13px; color: var(--text-3); }
+/* a finished match of mine: Replay opens the rink in the row */
+.tab-multiplayer .rp-row { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--tile); box-shadow: inset 3px 0 0 var(--good); }
+.tab-multiplayer .rp-row > .mp-match { box-shadow: none; background: none; }
+.tab-multiplayer .rp-row > :not(.mp-match) { display: none; }
+.tab-multiplayer .rp-row.open > .rp-head { order: 1; display: block; margin: 2px 10px 6px 13px; color: var(--text-2); }
+.tab-multiplayer .rp-row.open > .lv-rink { order: 2; display: block; margin: 0 10px 6px 13px; padding: 6px 8px; border: 1px solid var(--line-hi);
+  border-radius: 10px; background: #0c1219; }
+.tab-multiplayer .rp-row.open > .rp-controls { order: 3; display: flex; margin: 2px 10px 0 13px; }
+.tab-multiplayer .rp-row.open > .rp-bar { order: 4; display: block; margin: 0 10px 6px 13px; }
+.tab-multiplayer .rp-row.open > .rp-heat { order: 5; display: flex; margin: 0 10px 8px 13px; }
+.tab-multiplayer .rp-row.open > .lv-stats { order: 6; display: grid; margin-top: 4px; }
+.tab-multiplayer .rp-row.open > .mp-empty { order: 2; display: block; margin: 0 10px 10px 13px; }
+.tab-multiplayer .rp-row .lrink-svg { margin: 0; }
+.tab-multiplayer .rp-row .lv-rink { position: relative; }
+.tab-multiplayer .rp-row .lv-rink.goal .lrink-msg { color: var(--gold); }

@@ -47,10 +47,11 @@ def _load(where):
 
 def _facts(text, exit_code=None):
     """The index facts read from a log's text and its exit code (1.02 C6: crashreport.crashed's rule): crash line,
-    kind, saves, lines."""
+    kind, saves (1.03: also their mounts, the last mounted last, for the Logs window's saves row), lines."""
     crashed = CR.crashed(text, exit_code)
     return {'crashed': crashed, 'line': CR.crash_line(text, exit_code) if crashed else '',
             'kind': CR.crash_kind(text, exit_code) if crashed else '', 'saves': CR.saves_in(text),
+            'mounts': CR.mounts(text),
             'lines': text.count('\n') + (0 if text.endswith('\n') else 1)}
 
 

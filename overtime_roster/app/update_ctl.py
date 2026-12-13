@@ -425,7 +425,8 @@ class UpdateCtl(Part):
 
     def over_game_changes(self, roster, go):
         """Go and Patch's one press write the update over the open save: when NHL 19 saved it after Overtime opened
-        it (1.01, F1), the player says first whether to bring in the game's moves or write over them. go() otherwise."""
+        it (1.01, F1), the player says first whether to open the game's version (1.03 R2: the unsaved question came
+        first, so it reads the save at once), bring in the game's moves or write over them. go() otherwise."""
         c = self.ctl
         with c.lock:                # save_view and the open save's print are read under the lock (1.01 review)
             changed = roster is not None and self.save_view(roster)['mode'] == 'update' and \
@@ -437,11 +438,15 @@ class UpdateCtl(Part):
         c.shell.ask('NHL 19 changed this roster', [
             f'{name} was saved in NHL 19 after Overtime opened it, so it holds moves or edits made in the game.',
             "The update would be saved over them; the game's version would stay only in the backup.",
-            'Bring in game moves takes the moves made in the game into this roster first. Then update. Only the moves '
-            "you tick come over: ratings, names, numbers, lines and moves left out are replaced by Overtime's."],
-            [('Bring in game moves', 'moves', 'primary'), ('Update over it', 'go', 'danger'),
-             ('Go back', 'back', 'plain')],
-            {'moves': lambda: c.parts['trade'].import_pick(roster['id']), 'go': go})
+            "Open the game's version reads it again, with every edit made in the game. Then run the update again.",
+            'Bring in game moves brings over only the players who changed clubs, the ones you tick. Then update. '
+            "Ratings, names, numbers and lines edited in the game do not come over: the update replaces them with "
+            "Overtime's."],
+            [("Open the game's version", 'game', 'primary'), ('Bring in game moves', 'moves', 'plain'),
+             ('Update over it', 'go', 'danger'), ('Go back', 'back', 'plain')],
+            {'game': lambda: c.parts['rosters'].open_game_version(ask=False, then_say='Run the update again to update '
+                                                                                     'it.'),
+             'moves': lambda: c.parts['trade'].import_pick(roster['id']), 'go': go})
         return None
 
     def _go_on(self):

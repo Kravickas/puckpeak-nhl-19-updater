@@ -69,7 +69,8 @@ def _snapshot(app):
     fields = {f['id']: f['value'] for f in setup.emu_settings()['fields']}
     mp = app.parts['multiplayer']
     return {'game': fields, 'patch': dict(app.patch_want), 'strategy_hidden': bool(app.prefs.get('strategy_hidden')),
-            'save_name': app.save_name_text, 'press': mp.press_title, 'hud': mp.show_hud, 'link': mp.show_link}
+            'save_name': app.save_name_text, 'press': mp.press_title, 'hud': mp.show_hud, 'link': mp.show_link,
+            'live': mp.share_live}
 
 
 def _spy(monkeypatch, cls, name, calls):
@@ -87,7 +88,7 @@ def _spy_setters(monkeypatch):
                        (P.PatchCtl, ('patch_option',)),
                        (save_ctl.SaveCtl, ('save_name',)),
                        (strategy_ctl.StrategyCtl, ('strategy_show_hidden',)),
-                       (multiplayer_ctl.MultiplayerCtl, ('set_press', 'set_hud', 'set_link'))):
+                       (multiplayer_ctl.MultiplayerCtl, ('set_press', 'set_hud', 'set_link', 'set_live'))):
         for name in names:
             _spy(monkeypatch, cls, name, calls)
     return calls
@@ -120,6 +121,17 @@ def test_one_game_option_one_patch_choice_and_one_pref_apply_through_their_sette
     expected = dict(before, game=dict(before['game'], **{VOLUME: 80}), patch=dict(before['patch'], text=True),
                     press=False)
     assert after == expected                              # only those three moved
+
+
+def test_the_live_sharing_switch_comes_in_through_set_live(app, tmp_path, monkeypatch):
+    """1.03 L5: the sheet's row turns sharing off as the Multiplayer tab's switch does."""
+    calls = _spy_setters(monkeypatch)
+    book = _book(app, tmp_path)
+    _set(book, 'App.multiplayer_live', False)
+    view = _import(app, tmp_path, book)
+    assert [it['words'][0] for it in view['items']] == ['Share my online games live: on -> off']
+    assert app.parts['sheets'].apply() == {'ok': True, 'changed': 1}
+    assert calls == ['set_live'] and app.parts['multiplayer'].share_live is False
 
 
 def test_an_unknown_and_a_never_imported_option_are_refused_by_name(app, tmp_path):

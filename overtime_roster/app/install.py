@@ -153,17 +153,21 @@ def run(session, game, target, name, save_dir, out_root, step=lambda key, state,
         db = build_database(session, game, target)
         # roster keys out of the stock layout crash Play Now (RosterCustom11: 127 bad keys, 0x809a91a5): put them right
         # instead of refusing (a roster edited elsewhere); the CRC below is taken after
-        if rosterupdate.key_problems(db):
-            try:
-                fixed = rosterupdate.repair_keys(db)
-            except ValueError as err:
-                raise Failed(f'The game cannot load this roster: {err}. Nothing was written.') from None
-            log(f'Roster keys put in the order the game reads: {fixed} key(s).')
-        bios = db[art.BIOS] if art.BIOS in db else None
-        kept = bios.state() if bios is not None and portraits and portraits[0] else None
-        ice = {} if seattle_ice is None else {n: db[n].state() for n in (teams.TEAMS, teams.CUSTOM) if n in db}
-        kit = {} if seattle_kit is None else {n: db[n].state() for n, _ in teams.SEATTLE_KIT if n in db}
+        # A team whose rows are split is regrouped (user report 2026-12-07). In the file only: the open roster's rows
+        # stay where they are, since Undo puts records back by row number
+        rosters, bios, kept, ice, kit = {}, None, None, {}, {}
         try:
+            if rosterupdate.key_problems(db):
+                rosters = {n: db[n].state() for n in (rosterupdate.ROSTER, rosterupdate.CUSTOM_ROSTER) if n in db}
+                try:
+                    fixed = rosterupdate.repair_keys(db)
+                except ValueError as err:
+                    raise Failed(f'The game cannot load this roster: {err}. Nothing was written.') from None
+                log(f'Roster keys put in the order the game reads: {fixed} key(s).')
+            bios = db[art.BIOS] if art.BIOS in db else None
+            kept = bios.state() if bios is not None and portraits and portraits[0] else None
+            ice = {} if seattle_ice is None else {n: db[n].state() for n in (teams.TEAMS, teams.CUSTOM) if n in db}
+            kit = {} if seattle_kit is None else {n: db[n].state() for n, _ in teams.SEATTLE_KIT if n in db}
             if kit:     # in the file only, as the ring below; the server's roster file has no customteamjerseys
                 worn = teams.jersey_art(db, schema, seattle_kit, jerseys=[j for j in teams.SEATTLE_KIT if j[0] in kit])
                 if worn:
@@ -190,7 +194,7 @@ def run(session, game, target, name, save_dir, out_root, step=lambda key, state,
                     bios.restore(kept)
             finally:    # a raise in the photos' restore never leaves Seattle's rows changed (1.01 review; the rows'
                         # restore is a plain copy back into their buffers)
-                for n, st in (*ice.items(), *kit.items()):
+                for n, st in (*ice.items(), *kit.items(), *rosters.items()):
                     db[n].restore(st)
         log(f'Built {len(db.tables)} tables, {len(blob):,} bytes. Roster CRC {crc}.')
         step('build', 'ok', f'{len(db.tables)} tables, {len(blob) // 1024} KB')
@@ -204,13 +208,13 @@ def run(session, game, target, name, save_dir, out_root, step=lambda key, state,
             log(f'  {i}')
         if errors:
             raise Failed(f'The check found {len(errors)} error(s), so nothing was written. Open the details to see them.')
-        keys = rosterupdate.key_problems(db)     # repaired above; still there means a bug, never write it
+        again = tdb.Database.parse(blob, schema)
+        keys = rosterupdate.key_problems(again)  # repaired above, in what is written; still there means a bug
         for k in keys[:50]:
             log(f'  {k}')
         if keys:
             raise Failed(f'{len(keys)} team(s) have roster keys the game cannot load (they crash Play Now); '
                          'nothing was written.')
-        again = tdb.Database.parse(blob, schema)
         if again.to_bytes() != blob:
             raise Failed('The database does not re-encode byte for byte; nothing was written.')
         if len(again.tables) != len(db.tables):

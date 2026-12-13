@@ -2,7 +2,7 @@
 // what each jersey wears (a preview of a skater and a goalie), the team colours (editable; the gear follows), another
 // team's gear to copy, the sticks. Python keeps a draft per team; Apply hands it to My edits. Slice `jerseys`, calls in
 // docs/ui/jerseys.md. One page scroll: the card body is the only scroller; the action bar stays at the foot.
-import { html, cls, Fragment, useState, useEffect, useRef } from '../lib.js';
+import { html, cls, Fragment, useState, useEffect, useRef, createPortal } from '../lib.js';
 import { useSlice } from '../store.js';
 import { call } from '../bridge.js';
 import { Select, Why as UiWhy } from '../ui.js';
@@ -42,11 +42,14 @@ const Arrow = () => html`<svg viewBox="0 0 12 10" class="jg-arrow" aria-hidden="
 
 // the hover explanations of this tab: one box that follows the pointer (and the keyboard focus). It reads the element's
 // data-tip (text), data-tip-h (a heading) and data-tip-u (the amber "not yet seen in game" line). Text only, no HTML.
+// The box sits on the page body (1.03 look: a glass card, with its backdrop blur, would place a fixed box against the
+// card, not the window); a hidden mark in the tab finds the tab whose elements it explains.
 function Tips() {
   const ref = useRef(null);
+  const mark = useRef(null);
   useEffect(() => {
     const tip = ref.current;
-    const root = tip.closest('.jg-tab') || document.body;
+    const root = (mark.current && mark.current.closest('.jg-tab')) || document.body;
     let cur = null;
     const place = (x, y) => {
       tip.style.left = `${Math.max(8, Math.min(x + 14, window.innerWidth - tip.offsetWidth - 8))}px`;
@@ -88,7 +91,8 @@ function Tips() {
       document.removeEventListener('focusout', gone);
     };
   }, []);
-  return html`<div class="jg-tip" ref=${ref} role="tooltip" style=${{ display: 'none' }}></div>`;
+  return html`<span hidden ref=${mark}></span>${createPortal(html`<div class="jg-tip" ref=${ref} role="tooltip"
+    style=${{ display: 'none' }}></div>`, document.body)}`;
 }
 
 // --- the figures: a skater and a goalie. Their helmet, gloves and goalie gear take the colours of their gear rows (Now:

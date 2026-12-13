@@ -96,6 +96,22 @@ def test_a_save_that_cannot_be_fingerprinted_does_not_open(tmp_path, monkeypatch
     assert ctl.said[-1][1] == 'bad' and 'My Roster' in ctl.said[-1][0]
 
 
+def _says_what_each_choice_covers(lines):
+    """1.03 R2 (a 1.02.0 report): an in-game player edit gave "No moves" at Bring in game moves, which covers clubs
+    only. The question says so, and Open the game's version brings every edit made in the game."""
+    text = ' '.join(lines)
+    assert "Open the game's version reads it again, with every edit made in the game" in text
+    assert 'only the players who changed clubs' in text
+    assert 'Ratings, names, numbers and lines edited in the game do not come over' in text
+
+
+def _reads(c, monkeypatch):
+    """Count the reads of the save from disk (the open job's load)."""
+    reads = []
+    monkeypatch.setattr(rosters_ctl.sources, 'load', lambda src, game: (reads.append(src.path), (object(), src.name))[1])
+    return reads
+
+
 def test_open_takes_the_fingerprint_and_nothing_changed_is_no_reason(c):
     r = c.parts['rosters']
     assert r.open_roster()['id'] == FOLDER and r.file_print == savegame.fingerprint(c.sources[0].path)
@@ -110,9 +126,9 @@ def test_a_save_the_game_changed_asks_first_and_each_answer_does_its_part(c):
     assert c.parts['save'].write() is None
     assert c.starts == [] and len(c.asked) == 1
     title, lines, buttons, answers = c.asked[0]
-    assert title == 'NHL 19 changed this roster' and buttons == ['moves', 'save', 'back']
+    assert title == 'NHL 19 changed this roster' and buttons == ['game', 'moves', 'save', 'back']
     assert any('My Roster was saved in NHL 19' in line for line in lines)
-    assert any('Only the moves you tick come over' in line for line in lines)   # 1.01 R3: the rest is replaced
+    _says_what_each_choice_covers(lines)
     answers['moves']()
     assert c.picked == [FOLDER] and c.starts == []
     answers['save']()
@@ -156,8 +172,8 @@ def test_update_and_the_patch_buttons_ask_the_same_way(c):
     game_saves_it(c)
     assert up.over_game_changes(roster, lambda: went.append(2)) is None
     title, lines, buttons, answers = c.asked[0]
-    assert title == 'NHL 19 changed this roster' and buttons == ['moves', 'go', 'back'] and went == [1]
-    assert any('Only the moves you tick come over' in line for line in lines)
+    assert title == 'NHL 19 changed this roster' and buttons == ['game', 'moves', 'go', 'back'] and went == [1]
+    _says_what_each_choice_covers(lines)
     answers['go']()
     assert went == [1, 2]
     up.save_view = lambda roster: {'mode': 'new', 'block': None}      # a new save: nothing is written over
@@ -197,7 +213,7 @@ def test_unsaved_edits_and_a_game_change_ask_each_question_once(c, monkeypatch):
     assert [a[0] for a in c.asked] == ['Your edits are not saved']
     c.asked[-1][3]['save']()                                     # Save first
     assert [a[0] for a in c.asked] == ['Your edits are not saved', 'NHL 19 changed this roster']
-    assert c.asked[-1][2] == ['moves', 'save', 'back'] and c.starts == [] and went == []
+    assert c.asked[-1][2] == ['game', 'moves', 'save', 'back'] and c.starts == [] and went == []
     c.asked[-1][3]['save']()                                     # Save over it
     assert c.starts == ['My Roster'] and went == ['update'] and len(c.asked) == 2
 
@@ -208,7 +224,7 @@ def test_unsaved_edits_lost_still_ask_before_the_update_writes_over_the_game(c, 
     up.update_go()
     c.asked[-1][3]['lose']()                                     # Lose them: nothing saved, the game question next
     assert [a[0] for a in c.asked] == ['Your edits are not saved', 'NHL 19 changed this roster']
-    assert c.asked[-1][2] == ['moves', 'go', 'back'] and went == [] and c.starts == []
+    assert c.asked[-1][2] == ['game', 'moves', 'go', 'back'] and went == [] and c.starts == []
     c.asked[-1][3]['go']()
     assert went == ['update'] and c.starts == []
 
@@ -224,3 +240,76 @@ def test_bringing_in_the_open_saves_game_moves_takes_its_file_as_the_base(c, mon
                    'cmp': types.SimpleNamespace(different=False, moves=[(7, 'A', 'B', 1, 2)])}
     assert t.import_apply() == {'ok': True}
     assert c.parts['rosters'].file_print == now and not c.parts['rosters'].game_changed(FOLDER)
+
+
+# --- 1.03 R2: Open the game's version ----------------------------------------------------------------------------------
+def test_open_the_games_version_reads_the_save_again_and_saves_nothing(c, monkeypatch):
+    reads = _reads(c, monkeypatch)
+    game_saves_it(c)
+    c.parts['save'].write()
+    c.asked[-1][3]['game']()
+    r = c.parts['rosters']
+    assert reads == [c.sources[0].path] and c.starts == [] and len(c.asked) == 1
+    assert r.file_print == savegame.fingerprint(c.sources[0].path) and not r.game_changed(FOLDER)
+    assert "the game's version is open" in c.said[-1][0] and c.said[-1][1] == 'good'
+    assert any("Opening the game's version" in m for m in c.logs)
+
+
+def test_open_the_games_version_with_unsaved_edits_asks_first(c, monkeypatch):
+    reads = _reads(c, monkeypatch)
+    monkeypatch.setattr(c.parts['save'], 'pending', lambda: [object(), object()])
+    game_saves_it(c)
+    c.parts['save'].write()
+    c.asked[-1][3]['game']()
+    title, lines, buttons, answers = c.asked[-1]
+    assert title == "Open the game's version?" and buttons == ['open', 'back'] and reads == []
+    assert any('2 edits in My Roster are not saved yet' in line for line in lines)
+    assert any('lost' in line for line in lines)
+    assert 'back' not in answers                                 # Go back only closes the question
+    answers['open']()
+    assert reads == [c.sources[0].path] and c.starts == []
+
+
+def test_the_update_opens_the_games_version_without_a_second_unsaved_question(c, monkeypatch):
+    """The update asked the unsaved question first (Lose them here): Open the game's version reads the save at once
+    and the update does not run on its own; the player runs it again on the game's version."""
+    up, went = _with_unsaved_edits(c, monkeypatch)
+    reads = _reads(c, monkeypatch)
+    game_saves_it(c)
+    up.update_go()
+    c.asked[-1][3]['lose']()
+    c.asked[-1][3]['game']()
+    assert [a[0] for a in c.asked] == ['Your edits are not saved', 'NHL 19 changed this roster']
+    assert reads == [c.sources[0].path] and went == [] and c.starts == []
+    assert 'Run the update again' in c.said[-1][0]
+
+
+def test_a_click_on_the_open_roster_reads_it_again_only_after_the_game_saved_it(c, monkeypatch):
+    reads = _reads(c, monkeypatch)
+    r = c.parts['rosters']
+    assert r.open(f'save:{FOLDER}') is None
+    assert reads == [] and c.said[-1] == ('My Roster is open already.', 'info')
+    game_saves_it(c)
+    r.open(FOLDER)
+    assert reads == [c.sources[0].path] and not r.game_changed(FOLDER) and c.asked == []
+    assert "the game's version is open" in c.said[-1][0]
+
+
+def test_a_click_on_the_open_roster_the_game_saved_asks_about_unsaved_edits(c, monkeypatch):
+    reads = _reads(c, monkeypatch)
+    monkeypatch.setattr(c.parts['save'], 'pending', lambda: [object()])
+    game_saves_it(c)
+    c.parts['rosters'].open(FOLDER)
+    title, lines, buttons, answers = c.asked[-1]
+    assert title == "Open the game's version?" and buttons == ['open', 'back'] and reads == []
+    assert any('1 edit in My Roster is not saved yet' in line for line in lines)
+    answers['open']()
+    assert reads == [c.sources[0].path]
+
+
+def test_a_click_on_the_open_roster_waits_while_a_job_runs(c, monkeypatch):
+    reads = _reads(c, monkeypatch)
+    game_saves_it(c)
+    c.busy = 'Saving'
+    assert c.parts['rosters'].open(FOLDER) is None
+    assert reads == [] and c.said[-1][1] == 'caution' and 'Saving' in c.said[-1][0]

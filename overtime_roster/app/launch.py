@@ -8,6 +8,7 @@ stop_emulator() closes a running NHL 19 (WM_CLOSE to its window, then terminate)
 match setup. It is only for lobby Ready; nothing else in the app stops shadPS4.
 """
 import csv
+import json
 import logging
 import os
 import re
@@ -19,9 +20,13 @@ import time
 
 from overtime_core import gamefiles, overlay
 
-from . import dlssfiles, emufile, gamesetup, onlinetag, paths, selfupdate
+from . import dlssfiles, emufile, gamesetup, jobs, onlinetag, paths, selfupdate
 
 log = logging.getLogger(__name__)
+
+HOST_OVERRIDES = 'host_overrides.json'      # shadPS4's HTTP host overrides (docs/notes/host-overrides.md)
+HOST_OVERRIDES_ENV = 'SHADPS4_HTTP_HOST_OVERRIDES_JSON'     # names the file to read instead of that one
+NO_OVERRIDES = '{}\n'
 
 WINDOW_TITLE = 'NHL 19'     # the emulator's window title (docs/notes/window-title.md)
 OUTPUT = 'emulator-output.txt'      # the last game's shadPS4 stderr outside Windows (1.01, plan L6)
@@ -74,6 +79,8 @@ def start(emu_exe, game_dir, patch_file=None, running=None, popen=subprocess.Pop
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | ABOVE_NORMAL
     env = selfupdate.clean_environment()
     env['OVERTIME_WINDOW_TITLE'] = WINDOW_TITLE     # a fork build may show it as the whole title (none does yet)
+    env[HOST_OVERRIDES_ENV] = host_overrides_file()     # NHL 19 goes to our server, whatever the data folder holds
+    _note_stray_overrides(emu_exe)
     env.update(emufile.program(os.path.abspath(run))[1])    # an AppImage where FUSE is missing unpacks itself
     more = {} if sys.platform == 'win32' else {'start_new_session': True}   # the game outlives the app, as on Windows
     out = _open_output() if sys.platform != 'win32' else None
@@ -91,6 +98,73 @@ def start(emu_exe, game_dir, patch_file=None, running=None, popen=subprocess.Pop
         gameicon.watch(proc, game_dir)
         title_watch(proc)           # the window reads NHL 19, not shadPS4's long title (first 15 s)
     return proc
+
+
+def host_overrides_file():
+    """Overtime's own host_overrides.json, with no entries, for HOST_OVERRIDES_ENV. A shadPS4 with host overrides
+    (Overtime Native v3 a2ed480) reads the file that variable names in place of the one in its data folder, and no
+    entries means NHL 19 goes where it asks. A stray file from another emulator pack ("*" -> localhost) had sent every
+    app start of a player's to localhost: "Overtime server unreachable" at each lobby match (1.02.1). Builds without
+    the feature ignore the variable. Entries put in this file are wiped at the next start; a file that cannot be
+    written is no entries too (shadPS4 reads nothing from a missing file)."""
+    path = os.path.join(paths.app_home(), HOST_OVERRIDES)
+    try:
+        with open(path, encoding='utf-8') as f:
+            if f.read() == NO_OVERRIDES:
+                return path
+    except OSError:
+        pass
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(NO_OVERRIDES)
+    except OSError as err:
+        log.warning('host overrides: %s', err)
+    return path
+
+
+def override_entries(path):
+    """How many host overrides shadPS4 takes from the file at `path` (its rules: a JSON object; keys that start with
+    '_' are comments; only non-empty string values count). 0 when there is no file or it does not parse."""
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict):
+        return 0
+    return sum(1 for key, value in data.items() if not key.startswith('_') and isinstance(value, str) and value)
+
+
+def stray_overrides(emu_exe):
+    """[(path, entries)] for the host override files with entries in the data folder `emu_exe` plays on: the shared
+    host_overrides.json, which Overtime's starts ignore (host_overrides_file), and the per-game
+    host_overrides/<title id>.json. A shadPS4 with per-game overrides (upstream PR 5722; no Overtime build has it yet)
+    reads that one in place of the variable's, so it would still send NHL 19 elsewhere."""
+    user = gamesetup.emu_user_dir(emu_exe)
+    paths_ = [os.path.join(user, HOST_OVERRIDES)]
+    paths_ += [os.path.join(user, 'host_overrides', title + '.json') for title in gamesetup.TITLE_IDS]
+    return [(path, n) for path, n in ((p, override_entries(p)) for p in paths_) if n]
+
+
+def _note_stray_overrides(emu_exe):
+    """A line in the app's log for each stray host override file (stray_overrides), so a report says so. Never raises:
+    a note never stops a start."""
+    try:
+        found = stray_overrides(emu_exe)
+    except Exception:   # noqa: BLE001
+        log.warning('host overrides: no look at the data folder', exc_info=True)
+        return
+    lines = []
+    for path, n in found:
+        if os.path.basename(os.path.dirname(path)) == 'host_overrides':
+            lines.append(f"shadPS4's {path} has {n} host override(s): a shadPS4 that reads per-game overrides would "
+                         "send NHL 19 to another server instead of Overtime's. Rename the file if online fails.")
+        else:
+            lines.append(f"shadPS4's {path} has {n} host override(s) that would send NHL 19 to another server; "
+                         "Overtime's starts ignore it.")
+    if lines:
+        stamp = time.strftime('%H:%M:%S')
+        jobs.app_log([f'{stamp}  {line}' for line in lines])
 
 
 ABOVE_NORMAL = 0x8000       # ABOVE_NORMAL_PRIORITY_CLASS

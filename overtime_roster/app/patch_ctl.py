@@ -1095,7 +1095,8 @@ def online_facts(setup):
 
 def play(setup):
     """Play: NHL 19 in shadPS4. Not patched (no eboot patch): the Question first (Patch first / Play as it is /
-    Cancel); it returns at once."""
+    Cancel); it returns at once. A game and update of two regions (the scan's 'mixed') get Patch first or Cancel only:
+    unpatched, that pair went black at boot (1.02 B1, PC5); patched, it plays (1.03 R1)."""
     ctl = setup.ctl
     with ctl.lock:
         doing = ctl.busy
@@ -1108,6 +1109,15 @@ def play(setup):
         return {'error': text}
     shell = getattr(ctl, 'shell', None)
     if shell is not None and gamesetup.load_manifest() is None:
+        mixed = ((getattr(setup, 'found', None) or {}).get('game') or {}).get('mixed')
+        if mixed:
+            shell.ask('NHL 19 is not patched',
+                      [f'{mixed[0].upper()}{mixed[1:]}.',
+                       'Unpatched, this pair goes black at start. Patched, it plays.',
+                       'Patch it first? It takes about a minute.'],
+                      [('Patch first', 'patch', 'primary'), ('Cancel', 'cancel', 'plain')],
+                      {'patch': lambda: one_click(setup, then=lambda: start(setup))})
+            return None
         shell.ask('NHL 19 is not patched',
                   ['Without the patch, NHL 19 cannot go online and has 31 teams.',
                    'Patch it first? It takes about a minute.'],
@@ -1234,7 +1244,7 @@ def start(setup):
     threading.Thread(target=setup._watch_play, args=(emu, proc), daemon=True, name='play-watch').start()
     mp = getattr(ctl, 'parts', {}).get('multiplayer')
     if mp is not None and hasattr(mp, 'watch_open_link'):
-        mp.watch_open_link(proc)    # the ping / loss corner in a match the game finds itself (0.90.2)
+        mp.watch_open_link(proc, emu)   # the ping / loss corner in a match the game finds itself (0.90.2), its live score (1.03)
     return {'ok': True}
 
 

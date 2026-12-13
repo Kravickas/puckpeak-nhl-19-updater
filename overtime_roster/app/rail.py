@@ -92,6 +92,21 @@ class Rail(Part):
                 'colours': [colour(row.get(k)) for k in COLOURS] if row else GREY,
                 'league': row.get('league', FA), 'extra': 'All-Stars' in name, 'count': count}
 
+    def club_colours(self):
+        """U8, the live rinks: {code: [primary, secondary, tertiary]} of the NHL clubs in the open roster (the team
+        list's colours), by the codes a live row carries (calendar.SLOTS; Arizona and Atlanta's old codes at their
+        places). Seattle has no team of its own there: its colours as the team list shows them. {} without a roster."""
+        s = self.ctl.session
+        out = {}
+        if s is not None:
+            places = {**calendar.SLOTS, 'ARI': calendar.SLOTS['UTA'], 'PHX': calendar.SLOTS['UTA'],
+                      'ATL': calendar.SLOTS['WPG']}
+            for code, slot in places.items():
+                if code != 'SEA' and slot in s.team_row:
+                    out[code] = list(self.team(s, slot)['colours'])
+            out['SEA'] = list(SEATTLE_TEAM['colours'])
+        return out
+
     def chip(self, tid):
         """{id, code, name, colours} for a team chip (None for no team)."""
         s = self.ctl.session

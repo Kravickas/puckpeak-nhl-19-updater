@@ -6,7 +6,7 @@ import types
 import pytest
 
 from overtime_core import art, overlay
-from overtime_roster.app import boost, gamesetup, jobs, launch, patch, setup_controller as SC
+from overtime_roster.app import boost, gamesetup, jobs, launch, patch, patch_ctl, setup_controller as SC
 
 from test_gamesetup import world  # noqa: F401  (fixture)
 
@@ -391,6 +391,19 @@ def test_one_click_all_switches_off_removes_the_data_patch(sc, monkeypatch):
     sc.setup_patch()
     assert sc.calls['apply'] == [] and sc.calls['undo'] == [sc.ctl.game_dir]  # as the Patch tab does it
     assert sc.ctl.said[-1][1] == 'good'
+
+
+def test_play_hands_the_emulator_to_the_multiplayer_watch(sc, monkeypatch):
+    """1.03 L6: the Play watch also reads the game's live score, so it gets the emulator (its log names the eboot
+    base), not only the process."""
+    proc = types.SimpleNamespace(pid=7, poll=lambda: None)
+    monkeypatch.setattr(launch, 'start', lambda *a, **kw: proc)
+    sc._watch_play = lambda emu, p: None
+    seen = []
+    sc.ctl.parts = {'multiplayer': types.SimpleNamespace(watch_open_link=lambda p, emu=None: seen.append((p, emu)))}
+    sc.setup_refresh()
+    sc.setup_play()
+    assert seen and seen[-1] == (proc, sc.emulator) and sc.emulator
 
 
 def test_play_double_click_starts_one_emulator(sc, monkeypatch):
@@ -1199,6 +1212,18 @@ def test_folders_list_shows_what_was_found(sc):
     assert rows['game']['ok'] and rows['data']['path'] == str(sc.world['user']) and rows['data']['ok']
 
 
+def test_a_found_game_on_1_00_is_not_called_not_found(sc):
+    # audit 2026-12-07: the Folders row said "not found" for a found NHL 19 that is still on 1.00
+    sc.setup_refresh()
+    problem = f'NHL 19 version 01.00; Overtime needs update {gamesetup.APP_VER}'
+    sc.found['game'] = dict(sc.found['game'], ok=False, title_id='CUSA11126', app_ver='01.00', problem=problem)
+    row = {r['key']: r for r in sc._folders()}['game']
+    assert not row['ok'] and row['tag'] == 'needs update' and row['why'] == problem
+    sc.found['game'] = dict(sc.found['game'], title_id='CUSA00001', problem='this is CUSA00001, not NHL 19')
+    row = {r['key']: r for r in sc._folders()}['game']
+    assert row['tag'] == 'not NHL 19' and row['why'] == 'this is CUSA00001, not NHL 19'
+
+
 def test_data_folder_set_by_hand_is_used_and_kept(sc, tmp_path):
     data = _portable(tmp_path)
     assert 'error' in sc.folder_set('data', str(tmp_path))                  # no config.json there
@@ -1731,14 +1756,39 @@ def test_a_new_install_switched_an_asset_off_before_the_first_look_gets_only_the
 
 
 def test_play_names_why_the_game_found_cannot_start(sc):
-    """1.02 B1: a game the scan found with a problem (here a game and update of two regions) greys Play with that
-    problem, not "Find NHL 19 first"."""
-    sc.found = {'game': {'ok': False, 'problem': 'the game is the European NHL 19 (CUSA11116) and its update ...'}}
+    """1.02: a game the scan found with a problem (here the update missing) greys Play with that problem, not "Find
+    NHL 19 first"."""
+    sc.found = {'game': {'ok': False, 'problem': 'NHL 19 version 01.00; Overtime needs update 01.60'}}
     state = sc.play_state()
-    assert not state['can'] and state['why'] == ('NHL 19 cannot start: the game is the European NHL 19 (CUSA11116) and '
-                                                 'its update ....')
+    assert not state['can'] and state['why'] == 'NHL 19 cannot start: NHL 19 version 01.00; Overtime needs update 01.60.'
     sc.found = {'game': {'ok': False, 'problem': None}}
     assert sc.play_state()['why'] == 'Find NHL 19 first: press Find game in Setup.'
+
+
+def _unpatched_play(sc, monkeypatch, mixed):
+    started = []
+    monkeypatch.setattr(launch, 'start', lambda *a, **kw: started.append(a) or object())
+    monkeypatch.setattr(gamesetup, 'load_manifest', lambda *a, **kw: None)
+    sc.emulator = str(sc.world['emu'])
+    sc.ctl.shell = FakeShell()
+    sc.found = {'game': {'ok': True, 'problem': None, 'mixed': mixed}}
+    assert patch_ctl.play(sc) is None and started == []         # the Question first, nothing started yet
+    return sc.ctl.shell.asked[-1]
+
+
+def test_unpatched_play_offers_play_as_it_is(sc, monkeypatch):
+    title, lines, buttons, answers = _unpatched_play(sc, monkeypatch, '')
+    assert title == 'NHL 19 is not patched' and buttons == ['patch', 'play', 'cancel'] and 'play' in answers
+
+
+def test_unpatched_mixed_pair_offers_patch_first_or_cancel_only(sc, monkeypatch):
+    """1.03 R1: unpatched, a game and update of two regions went black at boot (PC5's four 1.02 starts, all "Play as
+    it is"); patched, the same pair plays. So that pair gets Patch first or Cancel."""
+    why = 'the game is the European NHL 19 (CUSA11116) and its update the North American one (CUSA11126)'
+    title, lines, buttons, answers = _unpatched_play(sc, monkeypatch, why)
+    assert title == 'NHL 19 is not patched' and buttons == ['patch', 'cancel'] and 'play' not in answers
+    assert any('European NHL 19 (CUSA11116)' in line for line in lines)
+    assert any('goes black' in line for line in lines)
 
 
 def test_play_comes_back_when_the_game_closes_after_the_log_window(sc, monkeypatch):
@@ -2027,3 +2077,53 @@ def test_a_server_name_that_does_not_resolve_is_named_in_the_network_check(monke
     other = SC.SetupController._network_tile(me, {'server': (False, 'timed out'), 'host': SC.SERVER['host']},
                                              lambda key, title, tone, text: (title, tone, text))
     assert other[:2] == ('No answer', 'bad')
+
+
+def test_find_game_on_an_extracted_update_folder_pairs_it_with_the_game(sc, tmp_path, monkeypatch):
+    """A player 2026-12-12: the NHL 19 PC port takes the update 1.60 as a folder; Overtime asked for its PKG. Find game
+    on eboot.bin in that folder moves it beside the game in use (`<game>-patch`) and says so once."""
+    from test_gamesetup import _game, _update
+    base = _game(tmp_path / 'g', 'CUSA11126', app_ver='01.00')
+    sc.folder_set('game', str(base))
+    upd = _update(tmp_path / 'dl', 'game-UPDATE')
+    monkeypatch.setattr(SC.gamesetup, 'find_emulators', lambda roots=None, depth=2, near=(): [str(sc.world['emu'])])
+    assert sc.setup_set_emulator(str(upd / 'eboot.bin')) == {'ok': True}
+    assert sc.ctl.game_dir == str(base) and (tmp_path / 'g' / 'CUSA11126-patch').is_dir() and not upd.exists()
+    assert sc.ctl.said[-1][0].startswith(f'Update 1.60 from {upd} is now in {base}-patch')
+    sc.setup_refresh()
+    assert not sc.ctl.said[-1][0].startswith('Update 1.60 from')        # said once
+
+
+def test_find_game_on_an_update_with_no_game_for_it_keeps_the_game_in_use(sc, tmp_path, monkeypatch):
+    """Nothing to pair it with: the game in use stays (the update folder is not taken as the game) and the Help bar
+    says why; with no game yet the update folder is kept, and the game picked next pairs with it."""
+    from test_gamesetup import _game, _update
+    monkeypatch.setattr(SC.gamesetup, 'find_emulators', lambda roots=None, depth=2, near=(): [str(sc.world['emu'])])
+    ready = _game(tmp_path / 'g', 'NHL 19 ready')
+    sc.folder_set('game', str(ready))
+    upd = _update(tmp_path / 'dl', 'game-UPDATE')
+    assert sc.setup_set_emulator(str(upd / 'eboot.bin')) == {'ok': True}
+    assert sc.ctl.game_dir == str(ready) and upd.is_dir()
+    assert sc.ctl.said[-1][0].startswith(f'{upd} holds the update 1.60 alone, and no NHL 19 game below 1.60 is '
+                                         f'beside it. NHL 19 stays on {ready}.')
+    sc.ctl.game_dir = ''
+    assert sc.setup_set_emulator(str(upd / 'eboot.bin')) == {'ok': True}
+    assert sc.ctl.game_dir == str(upd) and 'Press Find game again' in sc.ctl.said[-1][0]
+    base = _game(tmp_path / 'g2', 'CUSA11126', app_ver='01.00')
+    assert sc.setup_set_emulator(str(base / 'eboot.bin')) == {'ok': True}
+    assert sc.ctl.game_dir == str(base) and (tmp_path / 'g2' / 'CUSA11126-patch').is_dir() and not upd.exists()
+
+
+def test_folders_game_pick_takes_the_ports_merged_folder(sc, tmp_path):
+    from test_gamesetup import _game
+    base = _game(tmp_path, 'CUSA11116', title_id='CUSA11116', app_ver='01.00')
+    merged = _game(tmp_path, 'CUSA11116-merged', title_id='CUSA11116')
+    assert sc.folder_set('game', str(base)) == {'ok': True}
+    assert sc.ctl.game_dir == str(merged) and 'beside the folder you picked' in sc.ctl.said[-1][0]
+
+
+def test_the_version_tile_names_the_update_folder_too(sc, tmp_path):
+    from test_gamesetup import _game
+    base = _game(tmp_path, 'NHL 19', app_ver='01.00')
+    sc.folder_set('game', str(base))
+    assert 'eboot.bin in the extracted update 1.60 folder' in sc.ctl.said[-1][0]

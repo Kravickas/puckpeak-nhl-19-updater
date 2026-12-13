@@ -60,6 +60,8 @@ _WHAT = {BASE: 'the game', UPDATE: 'an update', DLC: 'DLC'}
 MAGIC = b'\x7fCNT'                     # a PS4 PKG's first four bytes; the content id is at 0x40 (36 bytes)
 SPARE = 1.05                           # free space wanted: the PKG's size and 5 %
 SCRATCH = '.overtime-pkg-'
+# Below this, a PKG at version 1.60 that says it is the game is the update (5.5 GB; the game is 30 GB and more)
+UPDATE_MAX = 15 * 10**9
 KINDS = 'NHL 19 PKG (*.pkg)'
 _FILE_LINE = re.compile(r'Extracting file (\d+) of (\d+)')
 # a PKG's entry table (big-endian): the count at 0x10, the table's offset at 0x18, 32 bytes per entry (id, name offset,
@@ -355,7 +357,24 @@ def _game_there(title, game_dir, parent):
     return None, None
 
 
-def _refuse_a_second_game(pkg, title, game_dir):
+def _labelled_update(pkg, title, values, game_dir):
+    """The game folder an update PKG labelled as a game goes beside, or None. A player's 5.1 GB "game-UPDATE.pkg"
+    (2026-12-12) says CATEGORY gd in its param.sfo, so 1.02 and shadPS4's launcher both took it for a game of its own.
+    Taken as the update only when it says version 1.60, is the size of an update (UPDATE_MAX) and that game is
+    installed below 1.60; install() then checks its files before anything moves."""
+    if values.get('APP_VER') != gamesetup.APP_VER or os.path.getsize(pkg) >= UPDATE_MAX:
+        return None
+    folder, game = _game_there(title, game_dir, os.path.dirname(pkg))
+    return folder if folder and game.get('app_ver') != gamesetup.APP_VER else None
+
+
+def _what_it_says(pkg, values):
+    """' (it says version 01.00, 30.1 GB)': what a refused game PKG carries, for the player and the log."""
+    version = values.get('APP_VER') or '?'
+    return f' (it says version {version}, {_gigabytes(os.path.getsize(pkg))})'
+
+
+def _refuse_a_second_game(pkg, title, game_dir, values=None):
     """The game PKG picked again where that game is already installed (1.00.0 report: it went into a second folder,
     `CUSA11126-2`, and the player was asked for the update again): PkgError naming the file Overtime needs, before
     anything is extracted. A broken folder (no eboot.bin, only update files) or the other region is no reason."""
@@ -369,8 +388,8 @@ def _refuse_a_second_game(pkg, title, game_dir):
     found, _others = find_update(pkg, title)
     pick = (f'{os.path.basename(found)} (update {needed}, in the same folder as this PKG)' if found
             else f'the update {needed} PKG')
-    raise PkgError(f'This PKG is the game itself, and NHL 19 is already in {folder}. Pick {pick} with Find game.'
-                   f'{again}')
+    raise PkgError(f'This PKG is the game itself{_what_it_says(pkg, values or {})}, and NHL 19 is already in '
+                   f'{folder}. Pick {pick} with Find game, or eboot.bin in the extracted update {needed} folder.{again}')
 
 
 def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Popen, opener=None, want=None):
@@ -378,7 +397,8 @@ def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Po
     `game_dir` (the base must be there). Returns (folder of the game to use, BASE | UPDATE, read_game's dict).
     progress(stage 'tool' | 'extract', done, total). `want` (BASE or UPDATE): any other kind the tool reads is refused
     before anything is extracted. A game PKG whose game is already installed is refused (its own param.sfo is read
-    first, so not even the tool runs). PkgError in words for everything that stops it."""
+    first, so not even the tool runs), unless it is the update labelled as a game (_labelled_update): that one goes
+    in as the update, returned as UPDATE. PkgError in words for everything that stops it."""
     pkg = os.path.abspath(pkg)
     title = title_of(pkg)
     if title not in gamesetup.TITLE_IDS:
@@ -387,29 +407,35 @@ def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Po
     if overlay.launcher_running():
         raise PkgError('Close the shadPS4 launcher first.')
     try:
-        category = sfo_of(pkg).get('CATEGORY')
+        values = sfo_of(pkg)
     except PkgError:
-        category = None             # no param.sfo read here: the tool's reading below decides
-    if want is None and category == 'gd':
-        _refuse_a_second_game(pkg, title, game_dir)
+        values = {}                 # no param.sfo read here: the tool's reading below decides
+    labelled = None                 # the update labelled as a game: the game folder it goes beside
+    if want is None and values.get('CATEGORY') == 'gd':
+        labelled = _labelled_update(pkg, title, values, game_dir)
+        if not labelled:
+            _refuse_a_second_game(pkg, title, game_dir, values)
     exe = ensure_tool((lambda d, t: progress('tool', d, t)) if progress else None, opener)
     k = kind(exe, pkg, popen)
     if want is not None and k != want:
         raise PkgError(f'The PKG tool reads {os.path.basename(pkg)} as {_WHAT[k]}, not as {_WHAT[want]}.')
     if k == DLC:
         raise PkgError('This PKG is DLC. NHL 19 needs only the game and its update 1.60.')
-    if k == BASE:
-        _refuse_a_second_game(pkg, title, game_dir)
-    if k == UPDATE:
+    if k == BASE and not labelled:
+        _refuse_a_second_game(pkg, title, game_dir, values)
+    labelled = labelled if k == BASE else None
+    if labelled:
+        base = gamefiles.roots(labelled)[0]
+        parent, target = os.path.dirname(base), base + '-patch'
+        if os.path.isdir(base + '-UPDATE'):
+            raise PkgError(f'An update is already in {base}-UPDATE, and shadPS4 uses that one first. Move it out of '
+                           'that folder, then install the update again.')
+    elif k == UPDATE:
         game = gamesetup.read_game(game_dir) if game_dir else None
         base = gamefiles.roots(game_dir)[0] if game_dir else None
         if not game or game.get('title_id') not in gamesetup.TITLE_IDS or not base:
             raise PkgError('Install the game PKG first, then its update.')
-        have = gamesetup.base_title(base)
-        if gamesetup.two_regions(have, title):    # 1.02 B1: an EU game with the NA update went black at start
-            raise PkgError(f'This PKG is the {gamesetup.REGIONS[title]} update ({title}), and the game in {base} is '
-                           f'the {gamesetup.REGIONS[have]} NHL 19 ({have}). The two releases\' files differ, so NHL 19 '
-                           f'would go black at start. Pick the {have} update {gamesetup.APP_VER}.')
+        # The other region's update goes in (1.03 R1): patched, that pair plays; unpatched, Play asks for the patch.
         parent, target = os.path.dirname(base), base + '-patch'
         if os.path.isdir(base + '-UPDATE'):
             raise PkgError(f'An update is already in {base}-UPDATE, and shadPS4 uses that one first. Move it out of '
@@ -426,13 +452,16 @@ def install(pkg, game_dir=None, progress=None, running=None, popen=subprocess.Po
         if not os.path.isfile(os.path.join(made, 'sce_sys', 'param.sfo')):
             why = _why(lines)
             raise PkgError(f'The PKG did not extract{f": {why}" if why else ""}.')
-        if k == UPDATE and os.path.isdir(target):
+        if labelled and gamesetup.update_folder(made) != title:
+            raise PkgError(f'{os.path.basename(pkg)} says it is the game, at version {gamesetup.APP_VER}, but its files '
+                           f'are not the update {gamesetup.APP_VER} of {title} either. Nothing was installed.')
+        if (k == UPDATE or labelled) and os.path.isdir(target):
             os.replace(target, _free_name(target + '.old'))     # an earlier update is kept, not deleted
         os.replace(made, target)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    use = base if k == UPDATE else target
-    return use, k, gamesetup.read_game(use)
+    use = base if k == UPDATE or labelled else target
+    return use, UPDATE if labelled else k, gamesetup.read_game(use)
 
 
 def add_update(pkg, use, game, progress=None, running=None, popen=subprocess.Popen, opener=None):

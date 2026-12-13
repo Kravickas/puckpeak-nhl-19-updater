@@ -2784,20 +2784,25 @@ def key_problems(db):
 
 
 def repair_keys(db):
-    """Set every roster key to the stock layout in place (rows keep their order); returns the number of keys changed.
-    Raises ValueError when it cannot: a team's rows are not together, or a team has more than KEYS_PER_TEAM rows."""
+    """Set every roster key to the stock layout; returns the number of keys changed. A team whose rows are split (a
+    roster edited elsewhere; user report 2026-12-07, team 225) is regrouped first, as _rebuild_roster does: a stable
+    sort by team, so each team's players keep their order. Raises ValueError when a team has more than KEYS_PER_TEAM
+    rows."""
     changed = 0
     for table in (ROSTER, CUSTOM_ROSTER):
         if table not in db:
             continue
-        t, place, seen, last = db[table], {}, set(), None
+        t = db[table]
+        teams = [t.get(i, 'team') for i in range(t.count)]
+        if any(a != b and b in teams[:i] for i, (a, b) in enumerate(zip(teams, teams[1:]), 1)):
+            before = [(t.get(i, 'playerindex'), t.get(i, 'key')) for i in range(t.count)]
+            _rebuild_roster(t, set(), [])
+            after = {(t.get(i, 'playerindex'), t.get(i, 'key')) for i in range(t.count)}
+            changed += sum(1 for pk in before if pk not in after)
+            continue
+        place = {}
         for i in range(t.count):
             team = t.get(i, 'team')
-            if team != last:
-                if team in seen:
-                    raise ValueError(f"{table}: team {team}'s players are not together")
-                seen.add(team)
-                last = team
             n = place[team] = place.get(team, -1) + 1
             if n >= KEYS_PER_TEAM:
                 raise ValueError(f'team {team} has more than {KEYS_PER_TEAM} players; the game holds {KEYS_PER_TEAM}')

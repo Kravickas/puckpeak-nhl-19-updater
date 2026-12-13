@@ -3,7 +3,8 @@
 // and the Multiplayer tab's Reports row open the same window (call logs_open).
 // logs: {open, busy: '' | 'send' | 'zip', note, error, rid, zip, reports_on,
 //        last: {when, source, crashed, kind, line, report, error} | null,
-//        files: [{id, label, group: 'game' | 'system' | 'app', size, when, pick}]}
+//        files: [{id, label, group: 'game' | 'saves' | 'system' | 'app', size, when, pick}]}
+// 1.03: the 'saves' row (id 'saves') is NHL 19's save files of the newest game: sent to Overtime only, never zipped.
 import { html, cls, useState, useEffect, useRef } from './lib.js';
 import { Button, Checkbox, Modal } from './ui.js';
 import { call } from './bridge.js';
@@ -59,6 +60,7 @@ export function LogsWindow() {
   const files = s.files || [];
   const on = (f) => (picked && f.id in picked ? picked[f.id] : f.pick);
   const ids = files.filter(on).map((f) => f.id);
+  const zipIds = ids.filter((id) => id !== 'saves');     // a zip may go to a public channel: never the saves
   const busy = s.busy;
   const close = () => call('logs_close');
   const copy = () => call('logs_summary').then((r) => r && r.text && copyText(r.text)).then((ok) => {
@@ -68,9 +70,11 @@ export function LogsWindow() {
     return html`<${Modal} title="Send these logs to Overtime?" onClose=${() => setAsk(false)}
       buttons=${html`<${Button} kind="ghost" onClick=${() => setAsk(false)}>Back<//>
         <${Button} kind="primary" onClick=${() => { setAsk(false); call('logs_send', ids); }}>Send<//>`}>
-      <p class="lg-help">${ids.length} ${ids.length === 1 ? 'file' : 'files'}, with your folder path, user and computer
-        names, Online ID, e-mail and IP addresses taken out, plus this PC's app and emulator versions, CPU and your
-        ShadNet account number. The Overtime server keeps them for 30 days at most.</p>
+      <p class="lg-help">${zipIds.length} ${zipIds.length === 1 ? 'file' : 'files'}, with your folder path, user and
+        computer names, Online ID, e-mail and IP addresses taken out, plus this PC's app and emulator versions, CPU and
+        your ShadNet account number${ids.includes('saves') ? html`, and the save files that game used as they are (your
+        roster and career, with the names of any players you created)` : ''}. The Overtime server keeps them for 30
+        days at most.</p>
     <//>`;
   }
   const group = (g, title) => {
@@ -89,7 +93,7 @@ export function LogsWindow() {
       <${Button} kind="ghost" onClick=${() => call('logs_folder', s.zip ? 'zip' : 'logs')}>Open folder<//>
       <${Button} kind="ghost" onClick=${copy}>${copied ? 'Copied' : 'Copy summary'}<//>
       <span class="sp"></span>
-      <${Button} disabled=${!!busy || !ids.length} onClick=${() => call('logs_zip', ids)}>${busy === 'zip' ? 'Saving...' : 'Save as one zip'}<//>
+      <${Button} disabled=${!!busy || !zipIds.length} onClick=${() => call('logs_zip', zipIds)}>${busy === 'zip' ? 'Saving...' : 'Save as one zip'}<//>
       <${Button} kind="primary" disabled=${!!busy || !ids.length} onClick=${() => setAsk(true)}>${busy === 'send' ? 'Sending...' : 'Send to Overtime'}<//>
       <${Button} kind="ghost" onClick=${close}>Close<//>`}>
     <${Last} last=${s.last} on=${s.reports_on}/>
@@ -101,6 +105,9 @@ export function LogsWindow() {
     ${s.error && html`<p class="lg-note bad" role="alert">${s.error}</p>`}
     <div class="lg-files">
       ${group('game', 'NHL 19')}
+      ${group('saves', "NHL 19's saves")}
+      ${files.some((f) => f.group === 'saves') && html`<p class="lg-help lg-saves">Sent to Overtime only, never in the
+        zip: the roster, career and profile the game used, so we can find a crash in them without asking you.</p>`}
       ${group('system', 'This PC')}
       ${group('app', 'Overtime')}
       ${!files.length && html`<p class="lg-help">No logs yet.</p>`}
@@ -110,19 +117,22 @@ export function LogsWindow() {
 
 // Once, on the first start after the update (owner 2026-12-03): crash reports are on unless the player turns them off.
 // A player who answered the old question keeps the answer and never sees this. Drawing it tells Python it was seen
-// (mp_reports_seen); OK or closing keeps reports on, Turn off turns them off.
+// (mp_reports_seen); OK or closing keeps reports on, Turn off turns them off. 1.03: a report also carries the save files
+// the game used, so a player with reports on sees it once more (told), with that line marked new.
 export function ReportsNotice() {
   const mp = useSlice('multiplayer');
   const r = mp && mp.reports;
   const [show, setShow] = useState(false);
+  const [fresh, setNew] = useState(false);       // shown again for 1.03: the saves line is new
   const told = useRef(false);
   useEffect(() => {
-    if (r && !r.asked && !r.seen && !told.current) {
+    if (r && ((!r.asked && !r.seen) || (r.on && !r.told)) && !told.current) {
       told.current = true;
+      setNew(!!(r.asked || r.seen));
       setShow(true);
       call('mp_reports_seen');
     }
-  }, [r && r.asked, r && r.seen]);
+  }, [r && r.asked, r && r.seen, r && r.on, r && r.told]);
   if (!show) return null;
   const answer = (v) => { setShow(false); call('mp_set_reports', v); };
   return html`<${Modal} title="Crash reports are on" onClose=${() => answer(true)}
@@ -132,6 +142,9 @@ export function ReportsNotice() {
       printed), this PC's app and emulator versions and CPU,
       and your ShadNet account number to the Overtime server so we can fix it. Your folder path, user and computer
       names, Online ID, e-mail and IP addresses are taken out first. Never a password. Kept for 30 days at most.</p>
+    <p class="lg-help">${fresh && html`<b>New in 1.03:</b> `}A report also carries the save files the game used (your
+      roster, career and profile as the game saved them, with the names of any players you created), so we can find a
+      crash in them without asking you. A save already sent in the last two weeks is not sent again.</p>
     <p class="lg-help">Turn it off here or any time in Multiplayer, Advanced, Reports. The Logs button beside Join our
       Discord shows every log in one place.</p>
   <//>`;

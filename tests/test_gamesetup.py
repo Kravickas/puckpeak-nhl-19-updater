@@ -94,15 +94,22 @@ def test_base_with_its_update_beside_it_is_fine(tmp_path):
     assert gamesetup.read_game(str(base))['ok'] and gamesetup.read_game(str(upd))['ok']
 
 
-def test_a_game_and_its_update_of_two_regions_are_named_not_played(tmp_path):
-    """1.02 B1 (PC5): a European game (CUSA11116, 01.00) with the North American update beside it: the game read as
-    CUSA11126 1.60 and went black at start. Named at the scan, with what to install."""
+def test_a_game_and_its_update_of_two_regions_play_and_are_named(tmp_path):
+    """1.03 R1: a European game (CUSA11116, 01.00) with the North American update beside it plays once patched (a
+    tester's 1.01 history; 1.02 refused it and locked them out). The scan names the pair in 'mixed', not as a
+    problem: unpatched, that pair went black at start (PC5), so Play asks for the patch."""
     base = _game(tmp_path, 'CUSA11116', title_id='CUSA11116', app_ver='01.00')
     _game(tmp_path, 'CUSA11116-patch')
     info = gamesetup.read_game(str(base))
-    assert not info['ok'] and info['title_id'] == 'CUSA11126'
-    assert 'European NHL 19 (CUSA11116)' in info['problem'] and 'North American one (CUSA11126)' in info['problem']
-    assert 'install the CUSA11116 update 01.60' in info['problem'] and 'CUSA11116-patch' in info['problem']
+    assert info['ok'] and info['problem'] is None and info['title_id'] == 'CUSA11126'
+    assert 'European NHL 19 (CUSA11116)' in info['mixed'] and 'North American one (CUSA11126)' in info['mixed']
+
+
+def test_a_game_and_its_update_of_one_region_are_not_mixed(tmp_path):
+    base = _game(tmp_path, 'CUSA11126', app_ver='01.00')
+    _game(tmp_path, 'CUSA11126-patch')
+    assert gamesetup.read_game(str(base))['mixed'] == ''
+    assert gamesetup.read_game(str(_game(tmp_path, 'whole')))['mixed'] == ''     # no update folder: nothing to compare
 
 
 def test_two_regions_needs_two_known_titles():
@@ -1029,3 +1036,109 @@ def test_the_last_run_says_which_user_the_pad_played_as(world):
     (log / 'shad_log.txt').write_bytes(b'[Core] start\n')
     out = gamesetup.shadnet_log(str(world['user']))
     assert (out['pads'], out['pad_user']) == (None, None)
+
+
+# ---- an update folder of any name (a player 2026-12-12: the NHL 19 PC port takes the update as a folder) ----------
+def _update(root, name, title_id='CUSA11126'):
+    """The 1.60 update alone, as its PKG extracts: eboot.bin, param.sfo 1.60, its own boot.big and patch_*.big."""
+    u = _game(root, name, title_id=title_id)
+    (u / 'databigs' / 'game_60.big').unlink()
+    (u / 'databigs' / 'boot.big').write_bytes(b'x')
+    (u / 'databigs' / 'patch_inxp_56.big').write_bytes(b'x')
+    return u
+
+
+def test_the_1_60_update_with_its_own_boot_big_is_still_only_the_update(tmp_path):
+    """The real update 1.60 carries boot.big beside its patch_*.big (read 2026-12-12): no sign of the base game."""
+    info = gamesetup.read_game(str(_update(tmp_path, 'Update')))
+    assert not info['ok'] and 'update files' in info['problem']
+    assert gamesetup.update_folder(str(tmp_path / 'Update')) == 'CUSA11126'
+
+
+@pytest.mark.parametrize('pick', ['update', 'game'])
+def test_an_update_folder_of_any_name_pairs_with_its_game_beside_it(tmp_path, pick):
+    base = _game(tmp_path, 'CUSA11116', title_id='CUSA11116', app_ver='01.00')
+    upd = _update(tmp_path, 'game-UPDATE extracted', title_id='CUSA11116')
+    plan = gamesetup.pairing(str(upd if pick == 'update' else base))
+    assert plan == ('pair', str(upd), str(base))
+    moved = gamesetup.pair_update(plan[1], plan[2], running=lambda: False)
+    assert moved == str(base) + '-patch' and not upd.exists()
+    info = gamesetup.read_game(str(base))
+    assert info['ok'] and info['update'] == moved and info['title_id'] == 'CUSA11116'
+
+
+def test_the_update_elsewhere_pairs_with_the_game_in_use(tmp_path):
+    base = _game(tmp_path / 'games', 'NHL 19', app_ver='01.00')
+    upd = _update(tmp_path / 'downloads', 'NHL19 update 1.60')
+    assert gamesetup.pairing(str(upd), current=str(base)) == ('pair', str(upd), str(base))
+    assert gamesetup.pairing(str(upd)) == ('keep', 'no NHL 19 game below 1.60 is beside it')
+
+
+def test_the_game_picked_after_its_update_pairs_with_it(tmp_path):
+    """With no game yet, the update picked first stays the game folder (its problem says to pick the game); the
+    game picked next pairs with it, wherever it is."""
+    upd = _update(tmp_path / 'downloads', 'NHL19 update 1.60')
+    base = _game(tmp_path / 'games', 'NHL 19', app_ver='01.00')
+    assert "pick eboot.bin in the game's own folder" in gamesetup.read_game(str(upd))['problem']
+    assert gamesetup.pairing(str(base), current=str(upd)) == ('pair', str(upd), str(base))
+
+
+def test_an_update_of_the_other_region_pairs_when_it_is_the_only_one(tmp_path):
+    """1.03 R1 lets a game of one region play with the other region's update (Play asks for the patch first), so
+    the update folder of the other region pairs too; one of the game's own region comes first."""
+    base = _game(tmp_path, 'NHL 19', app_ver='01.00')
+    other = _update(tmp_path, 'EU update', title_id='CUSA11116')
+    assert gamesetup.pairing(str(base)) == ('pair', str(other), str(base))
+    assert gamesetup.pairing(str(other)) == ('pair', str(other), str(base))
+    own = _update(tmp_path, 'NA update')
+    assert gamesetup.pairing(str(base)) == ('pair', str(own), str(base))
+    elsewhere = _game(tmp_path / 'games', 'CUSA11116', title_id='CUSA11116', app_ver='01.00')
+    assert gamesetup.pairing(str(other), current=str(elsewhere)) == ('pair', str(other), str(elsewhere))
+    assert gamesetup.pairing(str(own), current=str(elsewhere)) == ('pair', str(own), str(base))
+    pm = gamesetup.pair_update(str(other), str(base), running=lambda: False)      # the mixed pair R1 allows
+    info = gamesetup.read_game(str(base))
+    assert info['ok'] and info['update'] == pm and info['mixed']
+
+
+def test_an_update_with_two_games_beside_it_says_why_nothing_paired(tmp_path):
+    upd = _update(tmp_path, 'U')
+    _game(tmp_path, 'NHL 19', app_ver='01.00')
+    _game(tmp_path, 'NHL 19 copy', app_ver='01.00')
+    plan = gamesetup.pairing(str(upd))
+    assert plan[0] == 'keep' and plan[1].startswith('2 NHL 19 games are beside it (') and 'NHL 19 copy' in plan[1]
+
+
+def test_the_ports_merged_folder_beside_the_game_is_used_as_it_is(tmp_path):
+    """The NHL 19 PC port merges the game and its update into `<game>-merged` (hard links, a whole 1.60): picked
+    game below 1.60, that folder is the game; nothing moves."""
+    base = _game(tmp_path, 'CUSA11116', title_id='CUSA11116', app_ver='01.00')
+    merged = _game(tmp_path, 'CUSA11116-merged', title_id='CUSA11116')
+    _update(tmp_path, 'loose update', title_id='CUSA11116')
+    assert gamesetup.pairing(str(base)) == ('use', str(merged))
+    assert gamesetup.read_game(str(merged))['ok']
+
+
+@pytest.mark.parametrize('case', ['ready', 'two updates', 'two of the other region', 'named already'])
+def test_nothing_is_paired_when_it_is_not_clear(tmp_path, case):
+    base = _game(tmp_path, 'NHL 19', app_ver='01.60' if case == 'ready' else '01.00')
+    _update(tmp_path, 'U1', title_id='CUSA11116' if case == 'two of the other region' else 'CUSA11126')
+    if case.startswith('two'):
+        _update(tmp_path, 'U2', title_id='CUSA11116' if case == 'two of the other region' else 'CUSA11126')
+    if case == 'named already':
+        _game(tmp_path, 'NHL 19-patch', app_ver='01.05')     # an update beside it by name: shadPS4's pair stands
+    assert gamesetup.pairing(str(base)) is None
+
+
+def test_pairing_never_overwrites_and_says_why(tmp_path, monkeypatch):
+    base = _game(tmp_path, 'NHL 19', app_ver='01.00')
+    upd = _update(tmp_path, 'U')
+    (tmp_path / 'NHL 19-UPDATE').mkdir()
+    with pytest.raises(gamesetup.SetupError, match='NHL 19-UPDATE is already there'):
+        gamesetup.pair_update(str(upd), str(base), running=lambda: False)
+    (tmp_path / 'NHL 19-UPDATE').rmdir()
+    with pytest.raises(gamesetup.SetupError, match='NHL 19 is running'):
+        gamesetup.pair_update(str(upd), str(base), running=lambda: True)
+    monkeypatch.setattr(gamesetup, '_same_drive', lambda a, b: False)
+    with pytest.raises(gamesetup.SetupError, match='another drive .* name it NHL 19-patch'):
+        gamesetup.pair_update(str(upd), str(base), running=lambda: False)
+    assert upd.is_dir() and not (tmp_path / 'NHL 19-patch').exists()

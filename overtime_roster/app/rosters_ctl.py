@@ -127,13 +127,13 @@ class RostersCtl(Part):
             c.host.log(f'Found {len(c.sources)} roster source(s).')
         c.changed('source', 'setup')
 
-    def load_source(self, ident):
-        """Open a listed source (a job): the game roster or a save."""
+    def load_source(self, ident, said=None):
+        """Open a listed source (a job): the game roster or a save. said: the Help bar's line once it is open."""
         c = self.ctl
         src = next((s for s in c.sources if s.id == ident and s.usable), None)
         if src is None:
             return
-        self._open_job(ident, src.name, lambda: sources.load(src, c.game), log=f'{src.name} ({src.path})',
+        self._open_job(ident, src.name, lambda: sources.load(src, c.game), log=f'{src.name} ({src.path})', said=said,
                        print_of=(lambda: savegame.fingerprint(src.path)) if src.kind == 'save' else None)
 
     def load_default(self, said=None):
@@ -247,6 +247,32 @@ class RostersCtl(Part):
         now = savegame.fingerprint(os.path.join(c.save_dir, folder))
         return bool(now) and now != was
 
+    def open_game_version(self, ask=True, then_say=''):
+        """Open the game's version (1.03 R2; a 1.02.0 report: an in-game player edit could not be brought in): read the
+        open save again from its folder after NHL 19 saved it, with every edit made in the game. The edits made in
+        Overtime and not saved are lost, so with ask the player says so first. The update's game question comes after
+        its own unsaved question (ask=False). then_say: added to the Help bar's line once it is open."""
+        c = self.ctl
+        roster = self.open_roster()
+        if roster is None or roster['kind'] == 'start':
+            return None
+        ident, name = self.open_id, roster['name']
+
+        def go():
+            c.host.log(f"Opening the game's version of {roster['id']}: NHL 19 saved it after Overtime opened it")
+            self.load_source(ident, said=f"{name}: the game's version is open, with the edits made in NHL 19."
+                                         f"{' ' + then_say if then_say else ''}")
+        n = c.parts['save'].unsaved() if ask else 0
+        if not n:
+            return go()
+        edits = f'{n} edits in {name} are' if n != 1 else f'1 edit in {name} is'
+        c.shell.ask("Open the game's version?", [
+            f'{edits} not saved yet.',
+            "The game's version does not have them: they are lost. To keep them, go back and save over the game's "
+            'edits instead.'],
+            [("Open the game's version", 'open', 'danger'), ('Go back', 'back', 'plain')], {'open': go}, tone='caution')
+        return None
+
     def saved_as(self, folder):
         """The app just wrote the save `folder`: when it is the open roster, its new file is the one to compare with."""
         c = self.ctl
@@ -289,7 +315,8 @@ class RostersCtl(Part):
 
     # --- Setup's calls -----------------------------------------------------------------------------------------------
     def open(self, ident):
-        """Open a roster for every tab: a save (its folder), 'game' or 'default'. Unsaved edits ask first."""
+        """Open a roster for every tab: a save (its folder), 'game' or 'default'. Unsaved edits ask first. The open
+        save again: 'is open already', unless NHL 19 saved it since (then the game's version opens)."""
         c = self.ctl
         if ident == DEFAULT:
             name, go = STARTS[1][1], self.load_default
@@ -302,12 +329,15 @@ class RostersCtl(Part):
                 return {'error': text}
             name, same = src.name if src.kind == 'save' else STARTS[0][1], src.id == self.open_id
             go = lambda: self.load_source(src.id)   # noqa: E731
-        if c.session is not None and same:
+        game_saved = c.session is not None and same and self.game_changed((self.open_roster() or {}).get('id'))
+        if c.session is not None and same and not game_saved:
             c.say(f'{name} is open already.', 'info')
             return None
         if c.busy:
             c.say(f'Wait a moment: {str(c.busy).rstrip(". ")} is still running.', 'caution')
             return None
+        if game_saved:          # NHL 19 saved it since Overtime opened it: a click reads it again (1.03 R2)
+            return self.open_game_version()
         return c.shell.ask_unsaved('open the other roster', go=go)
 
     def folder(self, ident):

@@ -2,6 +2,92 @@
 
 What changed in each version, for players.
 
+## 1.03.0 (2026-12-13)
+
+Live scores and a moving rink for the online games being played, replays of every game, a new look, fixes from the 1.02
+reports, one for lobby starts that never reached the server, and Find game takes the update 1.60 as a folder.
+Windows only for now: the Linux AppImage and the Mac dmg stay 1.00.0 (see Known limits).
+
+### New
+
+- **Live scores.** Multiplayer > Online shows the score, period and clock of the online games being played now, read
+  from the players' own games, whether the match came from a lobby or the game found it from Play. **Share my online
+  games live** (Multiplayer, "When the game starts") turns it off for yours. Nothing else about you is shared, and the
+  server forgets the score when the match ends.
+- **The live rink.** Multiplayer > Online > **Live** lists the online games being played, one row each with a small
+  rink where the puck and every skater move as they play, in their clubs' colours with each club's badge at the end
+  it defends, and a goal light when someone scores. Click a row (or press Enter) for the big rink with the game's
+  stats; the skater with the puck has a ring. The positions come from the same reader and the same switch as the
+  live score.
+- **Replays.** A played online match has a **Replay**: the whole game on the rink with play, pause, speed and a
+  timeline with every goal marked (click one to see it), plus a heat map of where each team skated, per period.
+  Your own matches play their replay right in the match row, beside that game's box score. Anyone in the app can
+  watch them.
+- **A tidier Multiplayer tab.** The first column (you and the pre-flight checks) folds into a thin bar with **Hide**
+  and comes back with one click; your rating is now the top row of the Online card, and **Show me on the web board**
+  sits with your other switches. The Online card opens on **Live**, and Matches lists finished games.
+- **A new look.** A darker, calmer page with see-through cards and buttons and a slow band of light behind them. The
+  light stands still while NHL 19 runs and while the app is not the window in front, and with Windows' "reduce
+  motion" setting on. Nothing moved: every button and list is where it was.
+- **Your offline games, recorded.** Games against the computer are recorded on your PC and listed under
+  **On this PC** with the same replay window. While you play, the game is the first row in **Live**, with the pause
+  screen's stats (shots, hits, time on attack, passing, faceoffs, penalty minutes, powerplays). Nothing about them is
+  sent. **Record my offline games** turns it off.
+- **Crash reports carry the save files.** A crash report now also carries the save files the game used (roster,
+  career and profile), so we can find a crash in them without asking you for files. A save already sent in the last
+  two weeks is not sent again. The Logs window lists them; they go to Overtime only, never into the zip. A notice
+  says so once. Multiplayer > Advanced > Reports turns reports off.
+
+### Fixed
+
+- **Updates from another region install again.** 1.02.0 refused a North American update over a European game (and
+  the other way round), and Play stayed greyed for a game already mixed. That locked out players whose patched mixed
+  game played fine: the black screen came from starting such a game unpatched, not from the regions. The update
+  installs again, and Play on an unpatched mixed game asks you to **Patch first** (or Cancel). This replaces 1.02.0's
+  "Black screen at Play after installing an update from another region" fix.
+- **Edits made in NHL 19.** A roster edited and saved in the game gave "nothing to bring in" in Overtime. Save and
+  Update now offer **Open the game's version**, which reads the roster again with every edit made in the game. A
+  click on the open roster does the same once the game has saved it. Edits made in Overtime and not saved yet are
+  lost that way, and Overtime asks first. **Bring in game moves** still brings only the players who changed clubs,
+  and the question now says so.
+- **"Overtime server unreachable" at every lobby start.** Another emulator pack can leave a `host_overrides.json` in
+  shadPS4's data folder that sends the game to the wrong server. Overtime's starts now ignore that file (it is left as
+  it is), and app.log names it.
+- **"team NNN's players are not together" at Save.** A roster whose team rows were split up (for example one edited
+  in another tool) could not be saved, and nothing was written. The saved roster now puts each team's players back
+  together, in their order. The roster open in Overtime is left as it is.
+- **Versus through the relay for two players in one house.** Two consoles behind one router lost the connection at
+  the search when the router kept one port for both. They now get a relay port each.
+- **Setup's Folders said "not found" for a game it had found.** A game still on 1.00 now shows "needs update".
+- **The update 1.60 as a folder.** Find game now takes `eboot.bin` in an extracted update 1.60 folder, whatever the
+  folder is called: it moves beside the game (as `<game>-patch`, where the emulator looks for it). Pick the update
+  first or the game first; with no game for it, the game you had stays. A folder that already holds the whole game at
+  1.60 beside the one you picked (for example `<game>-merged` from another launcher) is used as it is.
+
+### How to get it
+
+- The app updates itself on Windows. 1.03 plays 1.02, 1.01 and 1.00.0 online as before.
+- If an earlier Overtime refused your update from another region, install it again in Setup, then Patch.
+
+### Known limits
+
+- Linux and Mac stay on 1.00.0 for now; 1.03 is Windows only. They still play online with 1.03.
+- Live scores come only from games the Overtime app started (lobby or Play) on Windows 1.03, and only once the match
+  is on. A match where neither player shares shows no score, as before. The score can trail the game by a few seconds.
+- The rink and replays need a player of the match to share; a replay starts when the first frames arrive, so a game
+  joined late is missing its start. The rink trails the game by one to six seconds.
+- An online game's row shows its shots; the other stats show for your own offline game for now.
+- The club colours and badges come from the roster open in the app.
+- Edits made in the game and edits made in Overtime are not merged: you keep one version or the other (or bring in
+  only the club moves).
+- A goalie in a plain black kit (one game), and a Versus game with a black kit, rainbow numbers and a wall across the
+  ice: not fixed yet. Tell us the teams and the mode.
+- In CHEL Ones, the winner's game closes by itself about a minute and a half after the match. The cause is not known
+  yet; the lobby stays, and the report says how the game ended.
+- A Franchise career started on an Overtime before 1.00.0 can have Seattle in Utah's place. That league crashes in
+  sims on any version, and the career check names it. Start a new career.
+- Trades, strategy and colours, made in the tabs or by import, are not kept after a roster update.
+
 ## 1.02.0 (2026-12-04)
 
 Fixes from the first crash reports, an OVR you can type, and your roster in Excel. Windows only for now: the Linux

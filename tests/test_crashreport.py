@@ -159,7 +159,7 @@ def test_the_body_stays_under_two_mebibytes(pc):
     import os
     text = '\n'.join(os.urandom(150).hex() for _ in range(23000))
     body = CR.build('crash', text, {})
-    assert len(body) <= CR.MAX_BODY
+    assert len(body) <= CR.LOG_BODY
     doc = json.loads(gzip.decompress(body))
     assert 'lines left out' in doc['log']
 
@@ -436,7 +436,7 @@ def test_too_big_files_go_last_first_and_the_log_stays_whole(pc):
     log = 'crash line\n' * 100
     body = CR.build('manual', log, {}, files=files)
     doc = json.loads(gzip.decompress(body))
-    assert len(body) <= CR.MAX_BODY
+    assert len(body) <= CR.LOG_BODY
     assert doc['log'] == log
     kept = list(doc['files'])
     assert kept == names[:len(kept)] and 1 <= len(kept) < len(names)
@@ -597,3 +597,168 @@ def test_the_short_windows_name_of_the_home_folder_goes_too(monkeypatch):
 
 def test_the_short_name_look_never_raises():
     assert CR._short_path('') == '' and isinstance(CR._short_path('C:\\no\\such\\folder'), str)
+
+
+# --- the game's save files (1.03, owner 2026-12-09) -----------------------------------------------------------------
+
+def _save(root, name, data=b'D' * 1000, index=b'I' * 40, when=1_765_000_000):
+    """A save folder like the game's (synthetic bytes): DATA, INDEX and sce_sys, which is never sent."""
+    import os
+    folder = root / name
+    (folder / 'sce_sys').mkdir(parents=True)
+    (folder / 'DATA').write_bytes(data)
+    (folder / 'INDEX').write_bytes(index)
+    (folder / 'NAME').write_bytes(b'name')
+    (folder / 'sce_sys' / 'icon0.png').write_bytes(b'\x89PNG')
+    (folder / 'sce_sys' / 'param.sfo').write_bytes(b'\x00PSF')
+    os.utime(folder / 'DATA', (when, when))
+    return folder
+
+
+def _unzip(data):
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+def test_the_saves_picked_are_the_last_career_the_last_roster_and_the_profile_then_the_newest():
+    # a Franchise game mounts many slots to list them; the one played is mounted last
+    log = ''.join(MOUNTED.format(SAVES + s) for s in
+                  ('Profile0', 'RosterCustom0', 'BeAGM0', 'BeAGM1', 'BeAGM15', 'Profile0', 'RosterOnline0', 'BeAGM1'))
+    assert CR.mounts(log) == ['RosterCustom0', 'BeAGM0', 'BeAGM15', 'Profile0', 'RosterOnline0', 'BeAGM1']
+    assert CR.pick_saves(CR.mounts(log)) == ['BeAGM1', 'RosterOnline0', 'Profile0', 'BeAGM15']
+    assert CR.pick_saves('Profile0, RosterCustom0') == ['RosterCustom0', 'Profile0']     # saves_in's text
+    assert CR.pick_saves(['..', 'a/b', 'x' * 33, '', 'Season0', None]) == ['Season0']
+
+
+def test_a_save_goes_as_data_and_index_with_a_listing_never_its_sce_sys(tmp_path):
+    _save(tmp_path, 'RosterCustom0', data=b'R' * 5000)
+    _save(tmp_path, 'Profile0', data=b'P' * 300)
+    out = CR.pack_saves(str(tmp_path), ['Profile0', 'RosterCustom0'], now=1_765_100_000)
+    files = _unzip(out['zip'])
+    assert sorted(files) == ['Profile0/DATA', 'Profile0/INDEX', 'RosterCustom0/DATA', 'RosterCustom0/INDEX',
+                             'saves.json']
+    assert files['RosterCustom0/DATA'] == b'R' * 5000
+    listing = json.loads(files['saves.json'])
+    assert listing['RosterCustom0']['files']['DATA']['bytes'] == 5000
+    assert listing['RosterCustom0']['modified_utc'] == '2025-12-06T05:46:40Z'
+    assert out['meta']['save_RosterCustom0'].startswith('5000 bytes, 2025-12-06 05:46:40 UTC, sha256 ')
+    assert out['meta']['save_RosterCustom0'].endswith(', in this report')
+    assert sorted(out['sent'].values()) == ['Profile0', 'RosterCustom0']
+    assert listing['Profile0']['sha256'] in out['sent']
+
+
+def test_a_save_sent_lately_is_named_not_sent_again_and_an_old_one_goes_again(tmp_path):
+    _save(tmp_path, 'RosterCustom0')
+    first = CR.pack_saves(str(tmp_path), ['RosterCustom0'], now=1_765_100_000)
+    sha = next(iter(first['sent']))
+    again = CR.pack_saves(str(tmp_path), ['RosterCustom0'], sent={sha: {'rid': 'abcdefghij', 'at': 1_765_100_000}},
+                          now=1_765_100_000 + 3600)
+    assert again['zip'] is None and again['sent'] == {}
+    assert again['meta']['save_RosterCustom0'].endswith(', sent with report abcdefghij')
+    later = CR.pack_saves(str(tmp_path), ['RosterCustom0'], sent={sha: {'rid': 'abcdefghij', 'at': 1_765_100_000}},
+                          now=1_765_100_000 + CR.SAVES_KEEP + 1)
+    assert later['zip'] is not None
+
+
+def test_a_missing_or_too_big_save_is_named_and_the_rest_still_goes(tmp_path, monkeypatch):
+    import os
+    _save(tmp_path, 'Profile0', data=os.urandom(3000))
+    _save(tmp_path, 'BeAGM1', data=os.urandom(9000))
+    monkeypatch.setattr(CR, 'SAVES_MAX', 6000)
+    out = CR.pack_saves(str(tmp_path), ['Profile0', 'RosterCustom0', 'BeAGM1'])
+    assert out['meta']['save_RosterCustom0'] == 'not readable'
+    assert out['meta']['save_BeAGM1'].endswith('left out (too big)')
+    assert sorted(_unzip(out['zip'])) == ['Profile0/DATA', 'Profile0/INDEX', 'saves.json']
+    assert CR.pack_saves(None, ['Profile0']) == {'zip': None, 'meta': {}, 'sent': {}}
+
+
+def test_the_saves_ride_after_the_log_fits_so_a_save_never_costs_the_log(pc):
+    import base64
+    import os
+    log = ''.join(f'line {i} ' + os.urandom(40).hex() + '\n' for i in range(40000))     # cut to fit LOG_BODY
+    bare = CR.build('crash', log, {'app_version': '1.03.0'})
+    saves = os.urandom(3 << 20)
+    body, kept = CR.build_report('crash', log, {'app_version': '1.03.0'}, saves=saves)
+    assert kept and CR.LOG_BODY < len(body) <= CR.MAX_BODY and len(bare) <= CR.LOG_BODY
+    doc, doc0 = json.loads(gzip.decompress(body)), json.loads(gzip.decompress(bare))
+    assert doc['log'] == doc0['log'] and 'lines left out' in doc['log']
+    assert doc['attach']['name'] == 'saves.zip' and base64.b64decode(doc['attach']['b64']) == saves
+
+
+def test_saves_that_would_pass_the_cap_are_left_out_and_the_meta_says_so(pc, monkeypatch):
+    import os
+    monkeypatch.setattr(CR, 'MAX_BODY', 2000)     # the bare body is about 300 bytes
+    body, kept = CR.build_report('crash', 'a\nb\n', {}, saves=os.urandom(5000))
+    doc = json.loads(gzip.decompress(body))
+    assert not kept and 'attach' not in doc and doc['meta']['saves_left_out'] == 'too big'
+    with pytest.raises(ValueError):
+        CR.build_report('cpu', '', {}, attach=('x.zip', b'z'), saves=b's')
+
+
+def test_a_413_is_too_big_so_the_report_can_go_again_without_saves(server):
+    server.reply = (413, {'error': 'x'}, {})
+    with pytest.raises(CR.TooBig):
+        CR.send(server.base, BODY)
+    assert issubclass(CR.TooBig, CR.ReportError)
+
+
+def test_the_sent_saves_are_remembered_and_old_ones_dropped(tmp_path):
+    path = str(tmp_path / 'saves-sent.json')
+    assert CR.load_sent(path) == {}
+    CR.remember_sent(path, ['a' * 64], 'aaaaaaaaaa', now=1_000)
+    CR.remember_sent(path, ['b' * 64], 'bbbbbbbbbb', now=1_000 + CR.SAVES_KEEP + 5)
+    assert CR.load_sent(path) == {'b' * 64: {'rid': 'bbbbbbbbbb', 'at': 1_000 + CR.SAVES_KEEP + 5}}
+    (tmp_path / 'bad.json').write_text('[1]')
+    assert CR.load_sent(str(tmp_path / 'bad.json')) == {}
+    CR.remember_sent(str(tmp_path / 'no' / 'such' / 'x.json'), ['c'], 'r')      # never raises
+
+
+def test_a_closed_connection_is_unreachable_so_the_report_can_go_again_without_saves():
+    """A server before 1.03 closes on a big body before reading it: WinError 10053, not the 413."""
+    def opener(req, timeout=None):
+        raise ConnectionAbortedError(10053, 'An established connection was aborted')
+    with pytest.raises(CR.Unreachable):
+        CR.send('https://example.invalid', BODY, opener=opener)
+    assert issubclass(CR.Unreachable, CR.ReportError)
+
+
+def test_saves_left_out_for_size_are_not_called_in_this_report(pc, monkeypatch):
+    import os
+    monkeypatch.setattr(CR, 'MAX_BODY', 2000)
+    meta = {'save_RosterCustom0': '1000 bytes, 2026-12-08 21:43:10 UTC, sha256 abcd, in this report',
+            'save_Profile0': '40 bytes, 2026-12-08 21:43:10 UTC, sha256 ef01, sent with report rid0'}
+    body, kept = CR.build_report('crash', 'a\nb\n', meta, saves=os.urandom(5000))
+    got = json.loads(gzip.decompress(body))['meta']
+    assert not kept and got['saves_left_out'] == 'too big'
+    assert got['save_RosterCustom0'].endswith(', left out (too big)')
+    assert got['save_Profile0'].endswith(', sent with report rid0')
+    assert meta['save_RosterCustom0'].endswith(', in this report')     # the caller's dict is left as it was
+
+
+def test_a_dedup_file_with_wrong_values_is_read_as_far_as_it_is_good(tmp_path):
+    path = tmp_path / 'saves-sent.json'
+    path.write_text(json.dumps({'a' * 64: {'rid': 'x', 'at': 'soon'}, 'b' * 64: {'rid': 'y', 'at': 5},
+                                'c' * 64: {'rid': 7, 'at': 5}, 'd' * 64: {'rid': 'z', 'at': None}}))
+    assert CR.load_sent(str(path)) == {'b' * 64: {'rid': 'y', 'at': 5}, 'd' * 64: {'rid': 'z', 'at': 0}}
+    CR.remember_sent(str(path), ['e' * 64], 'rid1', now=10)
+    assert set(CR.load_sent(str(path))) == {'b' * 64, 'd' * 64, 'e' * 64}
+
+
+def test_two_reports_remembering_at_once_keep_both(tmp_path):
+    import threading
+    path = str(tmp_path / 'saves-sent.json')
+    threads = [threading.Thread(target=CR.remember_sent, args=(path, [f'{n:064x}'], f'rid{n}')) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(CR.load_sent(path)) == 8
+
+
+def test_a_5xx_is_a_server_error_with_its_code(server):
+    server.reply = (502, {'error': 'x'}, {})
+    with pytest.raises(CR.ServerError) as err:
+        CR.send(server.base, BODY)
+    assert err.value.code == 502 and 'error 502' in str(err.value) and issubclass(CR.ServerError, CR.ReportError)

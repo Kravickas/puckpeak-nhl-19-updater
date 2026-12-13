@@ -63,3 +63,52 @@ def test_rebuild_refuses_a_41st_row():
     t = Table()
     with pytest.raises(U.UpdateError):
         U._rebuild_roster(t, set(), [(5, {'team': 5, 'playerindex': n}) for n in range(41)])
+
+
+class _Rows:
+    """A roster table whose cells live in its record bytes (team, key, playerindex: 2 bytes each), so moved records
+    carry their cells like the real tables."""
+    record_length, max_records = 6, 100
+    FIELDS = ('team', 'key', 'playerindex')
+
+    class Col:
+        depth = 15
+
+    by_name = {'key': Col}
+
+    def __init__(self, name, rows):
+        self.name = name
+        self.data = bytearray(self.record_length * self.max_records)
+        self.count = len(rows)
+        for i, (team, key, pi) in enumerate(rows):
+            for f, v in zip(self.FIELDS, (team, key, pi)):
+                self.set(i, f, v)
+
+    def get(self, i, name):
+        at = i * self.record_length + 2 * self.FIELDS.index(name)
+        return int.from_bytes(self.data[at:at + 2], 'little')
+
+    def set(self, i, name, value):
+        at = i * self.record_length + 2 * self.FIELDS.index(name)
+        self.data[at:at + 2] = value.to_bytes(2, 'little')
+
+    def rows(self):
+        return [tuple(self.get(i, f) for f in self.FIELDS) for i in range(self.count)]
+
+
+def test_repair_keys_regroups_a_split_team():
+    # user report 2026-12-07: "team 225's players are not together" refused the save of an ECHL roster
+    t = _Rows(U.ROSTER, [(224, 8960, 1), (225, 9000, 2), (225, 9001, 3), (226, 9040, 4), (225, 9002, 5),
+                         (226, 9077, 6)])
+    db = {U.ROSTER: t}
+    assert U.key_problems(db)
+    assert U.repair_keys(db) > 0
+    assert t.rows() == [(224, 8960, 1), (225, 9000, 2), (225, 9001, 3), (225, 9002, 5), (226, 9040, 4),
+                        (226, 9041, 6)]
+    assert U.key_problems(db) == []
+
+
+def test_repair_keys_still_refuses_a_41st_player():
+    t = _Rows(U.ROSTER, [(7, 0, n) for n in range(41)])
+    with pytest.raises(ValueError):
+        U.repair_keys({U.ROSTER: t})

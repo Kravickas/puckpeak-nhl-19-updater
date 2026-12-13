@@ -256,3 +256,14 @@ def test_dots_for_unsaved_changes_and_held_ones():
     assert dots() == {0} and c.parts['save'].unsaved() == 1
     c.tab_parts['lines'].holding.add(2)                           # a tab holds changes not applied yet
     assert dots() == {0, 2}
+
+
+def test_the_live_rinks_get_the_clubs_colours_by_the_codes_a_live_row_carries():
+    """U8: a live row carries the app's codes (calendar.SLOTS: a code's slot is the team's index); its rink takes the
+    team list's colours. Index 31 is an All-Star team in NHL 19, so Seattle keeps the team list's own Seattle."""
+    c = opened()
+    got = c.rail.club_colours()
+    assert got['ANA'] == ['#112233', '#000000', '#000000']          # slot 0
+    assert got['WPG'] == got['ATL'] == ['#112233', '#000000', '#000000']   # slot 1, and Atlanta's old code with it
+    assert got['SEA'] == R.SEATTLE_TEAM['colours'] and 'PIT' not in got   # slot 23: no such team in this roster
+    assert R.Rail(FakeCtl(None)).club_colours() == {}

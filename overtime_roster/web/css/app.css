@@ -539,8 +539,8 @@ select.field option { background: var(--panel); color: var(--text-soft); }
 .modal.bad .m-head { color: #ff4f7b; }
 .modal .m-body { padding: 6px 22px 14px; font-size: 14.5px; line-height: 1.5; color: var(--text-soft); overflow: auto; min-height: 0; }
 .modal .m-body p { margin: 0 0 8px; }
-.modal .m-buttons { flex: none; display: flex; justify-content: flex-end; gap: 10px; padding: 12px 22px 18px;
-  border-top: 1px solid var(--line); background: rgba(24, 29, 35, .6); }
+.modal .m-buttons { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px;
+  padding: 12px 22px 18px; border-top: 1px solid var(--line); background: rgba(24, 29, 35, .6); }
 
 /* a tab that did not load (a builder's error): said plainly instead of a blank pane */
 .tab-error { margin: 0; padding: 16px; color: #ff4f7b; white-space: pre-wrap; font-size: 13px; }

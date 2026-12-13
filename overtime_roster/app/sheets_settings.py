@@ -49,6 +49,7 @@ PREFS = (
     ('App.multiplayer_press', 'Press title', 'Multiplayer', 'Multiplayer tab, press title', 'on or off'),
     ('App.multiplayer_hud', 'Card and chat over the game', 'Multiplayer', 'Multiplayer tab, card and chat over the game', 'on or off'),
     ('App.multiplayer_link', 'Connection readout', 'Multiplayer', 'Multiplayer tab, connection readout', 'on or off'),
+    ('App.multiplayer_live', 'Share my online games live', 'Multiplayer', 'Multiplayer tab, share my online games live', 'on or off'),
 )
 PREF_GET = {
     'App.save_name': lambda c: c.save_name_text,
@@ -56,6 +57,7 @@ PREF_GET = {
     'App.multiplayer_press': lambda c: c.parts['multiplayer'].press_title,
     'App.multiplayer_hud': lambda c: c.parts['multiplayer'].show_hud,
     'App.multiplayer_link': lambda c: c.parts['multiplayer'].show_link,
+    'App.multiplayer_live': lambda c: c.parts['multiplayer'].share_live,
 }
 PREF_SET = {
     'App.save_name': lambda c, v: c.parts['save'].save_name(v),
@@ -63,6 +65,7 @@ PREF_SET = {
     'App.multiplayer_press': lambda c, v: c.parts['multiplayer'].set_press(v),
     'App.multiplayer_hud': lambda c, v: c.parts['multiplayer'].set_hud(v),
     'App.multiplayer_link': lambda c, v: c.parts['multiplayer'].set_link(v),
+    'App.multiplayer_live': lambda c, v: c.parts['multiplayer'].set_live(v),
 }
 
 

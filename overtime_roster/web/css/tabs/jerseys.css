@@ -44,12 +44,13 @@
 .tab-jerseys .jg-arrow { flex: none; width: 12px; height: 10px; color: var(--text-3); }
 
 /* the hover box */
-.tab-jerseys .jg-tip { position: fixed; z-index: 50; max-width: 300px; background: var(--black); color: var(--text-soft);
+/* on the page body (jerseys.js Tips), so not under .tab-jerseys */
+.jg-tip { position: fixed; z-index: 50; max-width: 300px; background: var(--black); color: var(--text-soft);
   font-size: 12.5px; line-height: 1.4; padding: 8px 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, .6), inset 0 0 0 1px var(--line-hi);
   pointer-events: none; }
-.tab-jerseys .jg-tip > * { display: block; }
-.tab-jerseys .jg-tip b { color: var(--text); }
-.tab-jerseys .jg-tip .u { margin-top: 4px; color: var(--caution); font-size: 11.5px; }
+.jg-tip > * { display: block; }
+.jg-tip b { color: var(--text); }
+.jg-tip .u { margin-top: 4px; color: var(--caution); font-size: 11.5px; }
 
 /* tags, chips */
 .tab-jerseys .jg-tags { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }

@@ -245,8 +245,8 @@ def test_the_report_carries_the_zip_as_it_is(tmp_path, refs):
     # an LZMA zip hardly shrinks again: a CPU with three core types (about 1.2 MB, 3 x the 415 KB i5 result) still
     # goes, with the log cut to make room; one that cannot fit is refused here, not by the server's 413
     three = CR.build('cpu', 'line\n' * 30000, meta, attach=('three.zip', os.urandom(1_250_000)))
-    assert len(three) <= CR.MAX_BODY
-    for big in (os.urandom(CR.MAX_BODY - 1000), bytes(CR.MAX_BODY + 1)):
+    assert len(three) <= CR.LOG_BODY
+    for big in (os.urandom(CR.LOG_BODY - 1000), bytes(CR.LOG_BODY + 1)):
         with pytest.raises(CR.ReportError, match='too big'):
             CR.build('cpu', '', meta, attach=('big.zip', big))
     reports = pytest.importorskip('overtime_server.reports')

@@ -227,6 +227,16 @@ def closing_guard(ctl, destroy):
     return closing
 
 
+def finish_recording(ctl):
+    """The window closed: an offline game being recorded is written now (the process ends next). Never raises."""
+    mp = (getattr(ctl, 'parts', None) or {}).get('multiplayer')
+    try:
+        if mp is not None:
+            mp.finish_local()
+    except Exception:  # noqa: BLE001 (a recording that cannot be written must not keep the app from closing)
+        pass
+
+
 class Quit:
     """How to close the app after an update: the window's destroy, or (browser mode) the process. Set by the mode
     that is showing the app, so a window that failed to start is not the one that gets closed."""
@@ -454,6 +464,7 @@ def run_window(host, api, quit=None, ctl=None):
     if dog.outcome == 'browser':
         host.remove_transport(send)
         return run_browser(host, api, quit=quit, why=dog.reason)
+    finish_recording(ctl)
     return 0
 
 

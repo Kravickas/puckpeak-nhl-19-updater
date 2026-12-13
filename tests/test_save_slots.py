@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from overtime_core import rosterupdate as U, savefile, sfo
+from overtime_core import rosterupdate as U, savefile, sfo, tdb
 from overtime_roster.app import install, savegame, sources
 from overtime_roster.app.session import RosterSession
 
@@ -184,18 +184,27 @@ def test_a_saved_roster_wears_seattles_kit_as_the_patch_serves_it(session, game,
 
 
 @pytest.mark.game
-def test_pipeline_refuses_keys_it_cannot_put_right(session, game, tmp_path):
+def test_pipeline_regroups_a_split_team(session, game, tmp_path):
+    # user report 2026-12-07: "team 225's players are not together ... Nothing was written" for a roster edited
+    # elsewhere; the save now regroups the team (in the written file only) instead of refusing
     saves = tmp_path / 'saves'
     _template_save(str(saves))
     t = session.db[U.ROSTER]
     first, last = t.get(0, 'team'), t.get(t.count - 1, 'team')
     t.set(t.count - 1, 'team', first)               # one of the last team's players sits apart from his team
     t.set(t.count - 1, 'key', 0)
+    pi = t.get(t.count - 1, 'playerindex')
     assert first != last and U.key_problems(session.db)
+    lines = []
     out = install.run(session, game, install.TARGET_SAVE, 'Split', str(saves), str(tmp_path / 'exports'),
-                      log=lambda *a: None)
-    assert not out.ok and 'not together' in out.lines[0]
-    assert sorted(os.listdir(saves)) == ['Profile0']
+                      log=lines.append)
+    assert out.ok, out.lines
+    written = tdb.Database.parse(savegame.read(out.folder).db_bytes, game.schema())
+    assert U.key_problems(written) == []
+    w = written[U.ROSTER]
+    assert [w.get(i, 'team') for i in range(w.count) if w.get(i, 'playerindex') == pi] == [first]
+    assert any('Roster keys put in the order the game reads' in x for x in lines)
+    assert t.get(t.count - 1, 'playerindex') == pi  # the open roster itself is left as it was
 
 
 def test_prune_backups_keeps_the_newest_ten(tmp_path):

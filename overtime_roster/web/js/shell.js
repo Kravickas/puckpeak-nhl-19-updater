@@ -5,9 +5,23 @@ import { call } from './bridge.js';
 import { useLog } from './store.js';
 import { LogsButton } from './logs.js';
 
-// NHL 19's menu page: the dark blue-black, a red-orange glow at the left, diagonal stripes and streaks
-export function Backdrop() {
-  return html`<div class="backdrop" aria-hidden="true">
+// NHL 19's menu page: the dark blue-black, a red-orange glow at the left, diagonal stripes and streaks. The 1.03 look's
+// slow band of light (look.css) stands still while NHL 19 runs and while this window is not in front or is hidden: a
+// moving layer behind blurred cards is drawn again every frame, and the app sits open beside the emulator.
+export function Backdrop({ running }) {
+  const [away, setAway] = useState(() => document.hidden || !document.hasFocus());
+  useEffect(() => {
+    const look = () => setAway(document.hidden || !document.hasFocus());
+    window.addEventListener('focus', look);
+    window.addEventListener('blur', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      window.removeEventListener('focus', look);
+      window.removeEventListener('blur', look);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, []);
+  return html`<div class=${cls('backdrop', (running || away) && 'bg-still')} aria-hidden="true">
     <div class="dots"></div>
     <div class="stripes"></div>
     <div class="stripes low"></div>
@@ -155,10 +169,13 @@ export function Details({ open, onClose }) {
 }
 
 // a question from Python (Delete, unsaved edits, Go over edits...): {id, title, lines, buttons: [{label, answer, style}]}
-// style: primary (the white pick) | danger | plain (also what Escape answers)
+// style: primary (the white pick) | danger | plain. Escape answers the plain Go back / Cancel (1.03 R2: a question
+// can hold another plain button), else the first plain one
 export function Question({ dialog, onAnswer }) {
   if (!dialog) return null;
-  const cancel = dialog.buttons.find((b) => b.style === 'plain') || (dialog.buttons.length === 1 ? dialog.buttons[0] : null);
+  const plain = dialog.buttons.filter((b) => b.style === 'plain');
+  const cancel = plain.find((b) => b.answer === 'back' || b.answer === 'cancel') || plain[0]
+    || (dialog.buttons.length === 1 ? dialog.buttons[0] : null);
   const kinds = { primary: 'pick', danger: 'danger', plain: 'ghost' };
   return html`<${Modal} title=${dialog.title} tone=${dialog.tone} onClose=${cancel ? () => onAnswer(dialog.id, cancel.answer) : null}
     buttons=${dialog.buttons.map((b, k) => html`<${Button} key=${k} kind=${kinds[b.style] || 'ghost'} big

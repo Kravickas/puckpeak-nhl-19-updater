@@ -26,10 +26,10 @@ class FakeMp:
     def _known_match(self):
         return None
 
-    def _send_report(self, reason, text, emu, game_dir, ext, match, more=None, files=None, extra=None):
+    def _send_report(self, reason, text, emu, game_dir, ext, match, more=None, files=None, extra=None, saves=None):
         if self.error:
             raise self.error
-        self.extra = extra
+        self.extra, self.saves = extra, saves
         body = CR.build(reason, text, {'more': json.dumps(more)}, extra=CR.own_secrets(emu) if extra is None else extra,
                         files=files)
         self.sent.append(json.loads(gzip.decompress(body)))
@@ -313,3 +313,64 @@ def test_the_pc_look_and_the_reading_run_in_the_job(pc, monkeypatch):
     assert pc.part.zip(['system']) == {'ok': True} and len(looked) == 1
     jobs.pop()()
     assert len(looked) == 2 and pc.part.view()['zip']
+
+
+# --- 1.03: the save files of the newest game (owner 2026-12-09) -----------------------------------------------------
+
+MOUNT = "[Kernel.Fs] <Info> (Loading Job 0) fs.cpp:160 Mount: Mounted '/savedata0' -> '{}'\n"
+
+
+def _saves_game(pc, names, make=('Profile0', 'RosterCustom0')):
+    """The newest kept game mounted `names`; the save folders `make` are there (synthetic bytes)."""
+    folder = LC.careercheck.saves_for(pc.emu)
+    for name in make:
+        os.makedirs(os.path.join(folder, name, 'sce_sys'), exist_ok=True)
+        with open(os.path.join(folder, name, 'DATA'), 'wb') as f:
+            f.write(name.encode() * 100)
+        with open(os.path.join(folder, name, 'INDEX'), 'wb') as f:
+            f.write(b'I' * 10)
+    text = ''.join(MOUNT.format(os.path.join(folder, n)) for n in names) + CRASH
+    pc.log.write_text(text, encoding='utf-8')
+    os.utime(pc.log, (1_800_000_600, 1_800_000_600))
+    gamelogs.keep(str(pc.log), text, CR.own_secrets(pc.emu), 'play')
+    return folder
+
+
+def test_the_newest_games_saves_are_listed_ticked_and_sent_to_overtime_only(pc):
+    _saves_game(pc, ['Profile0', 'RosterCustom0', 'Profile0'])
+    pc.part.open()
+    files = pc.part.view()['files']
+    row = next(f for f in files if f['id'] == 'saves')
+    assert row['pick'] and row['group'] == 'saves' and row['label'] == 'Save files of the newest game: RosterCustom0, Profile0'
+    assert row['size'] == len(b'RosterCustom0') * 100 + len(b'Profile0') * 100 + 20     # DATA and INDEX
+    picked = [f['id'] for f in files if f['pick']]
+    assert pc.part.send(picked) == {'ok': True}
+    assert pc.mp.saves == ['RosterCustom0', 'Profile0']
+    assert pc.part.zip(picked) == {'ok': True}
+    with zipfile.ZipFile(pc.part.job['zip']) as z:
+        assert not any('DATA' in n or n.endswith('.zip') for n in z.namelist())    # never in the zip
+    assert pc.part.zip(['saves']) == {'ok': True} and 'could be read' in pc.part.job['error']
+
+
+def test_only_the_saves_can_be_sent_and_unticked_they_stay_home(pc):
+    _saves_game(pc, ['RosterCustom0'])
+    pc.part.open()
+    assert pc.part.send(['saves']) == {'ok': True}
+    assert pc.mp.saves == ['RosterCustom0'] and pc.mp.sent[-1]['log'] == '(no game log picked)\n'
+    assert pc.part.send(['system']) == {'ok': True} and pc.mp.saves is None
+
+
+def test_no_saves_row_when_the_game_used_none_that_are_there(pc):
+    pc.part.open()
+    assert 'saves' not in [f['id'] for f in pc.part.view()['files']]        # the fixture's games mounted nothing
+    _saves_game(pc, ['BeAGM3', '..'], make=())
+    assert 'saves' not in [f['id'] for f in pc.part.view()['files']]
+
+
+def test_the_log_of_now_names_its_own_saves(pc):
+    folder = _saves_game(pc, ['RosterCustom0'], make=('RosterCustom0', 'RosterOnline0'))
+    pc.log.write_text(MOUNT.format(os.path.join(folder, 'RosterOnline0')) + 'still playing\n', encoding='utf-8')
+    pc.part.open()
+    files = pc.part.view()['files']
+    assert 'now' in [f['id'] for f in files]
+    assert next(f for f in files if f['id'] == 'saves')['label'].endswith(': RosterOnline0')

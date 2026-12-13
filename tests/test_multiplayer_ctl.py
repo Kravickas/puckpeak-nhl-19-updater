@@ -57,6 +57,7 @@ class FakeService:
         self.public = [{'code': 'AB123', 'host': 'Bo', 'players': 1, 'age': 130}]
         self.hist = {'me': 1, 'matches': []}       # the history answer the report tests set
         self.ones = None            # the list's `ones` (v1.00.0 servers): None = a server that does not say
+        self.live_ok = True         # a 1.03 server's answer to a live score (False: not kept); None: an older server
 
     def history(self, ext=None, pid=None, limit=None):
         return self.hist
@@ -143,9 +144,9 @@ class FakeService:
         self.lobby = {**self.lobby, 'chat': chat}
         return {**self.lobby, 'you': 0}
 
-    def state(self, code, token):
-        self._go('state', code, token)
-        return {**self.lobby, 'you': 0}
+    def state(self, code, token, **kw):
+        self._go('state', code, token, *(['live', kw['live']] if 'live' in kw else []))
+        return {**self.lobby, 'you': 0, **({'live_ok': self.live_ok} if 'live' in kw and self.live_ok is not None else {})}
 
     def leave(self, code, token):
         self._go('leave', code, token)
@@ -170,6 +171,7 @@ def mp(tmp_path, monkeypatch):
     part.sleep = lambda s: None
     part.sn_login = _sn_down                # tests never reach the real ShadNet
     part.sn_register = _sn_down
+    part.record_local = False               # 1.03 A3: offline recording makes its own reader; its own test turns it on
     return part
 
 
@@ -1507,6 +1509,66 @@ def test_an_automatic_crash_report_scrubs_what_the_logs_window_scrubs(mp, tmp_pa
         assert 'AppSkater9' not in f.read()
 
 
+def _saves(tmp_path, monkeypatch, mp, *names):
+    """The game's save folders (synthetic bytes) and a log line for each mount (1.03)."""
+    folder = tmp_path / 'savedata' / 'CUSA11126'
+    for name in names:
+        (folder / name).mkdir(parents=True, exist_ok=True)
+        (folder / name / 'DATA').write_bytes(name.encode() * 50)
+        (folder / name / 'INDEX').write_bytes(b'I' * 8)
+    monkeypatch.setattr(MC.careercheck, 'saves_for', lambda emu: str(folder))
+    mp.saves_sent = str(tmp_path / 'saves-sent.json')
+    mp.saves_told = True       # the player saw the notice that names them
+    return ''.join(f"[Kernel.Fs] <Info> (Loading Job 0) fs.cpp:160 Mount: Mounted '/savedata0' -> '{folder / n}'\n"
+                   for n in names)
+
+
+def _attached(body):
+    import base64
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(body['attach']['b64']))) as z:
+        return sorted(z.namelist())
+
+
+def test_a_crash_report_carries_the_saves_the_game_used_once_a_fortnight(mp, tmp_path, monkeypatch):
+    """1.03, owner 2026-12-09: "we need overtime to get us file we need, not ask around"."""
+    mounts = _saves(tmp_path, monkeypatch, mp, 'Profile0', 'RosterCustom0')
+    sent = Sent(monkeypatch)
+    _game(mp, monkeypatch, tmp_path, mounts + CRASH_LOG, reports=True)
+    first = sent.bodies[0]
+    assert first['attach']['name'] == 'saves.zip'
+    assert _attached(first) == ['Profile0/DATA', 'Profile0/INDEX', 'RosterCustom0/DATA', 'RosterCustom0/INDEX',
+                                'saves.json']
+    assert first['meta']['save_RosterCustom0'].endswith(', in this report')
+    _game(mp, monkeypatch, tmp_path, mounts + CRASH_LOG, reports=True)      # the same saves crash again
+    second = sent.bodies[1]
+    assert 'attach' not in second and second['meta']['save_RosterCustom0'].endswith(', sent with report rid1')
+
+
+def test_a_server_before_1_03_gets_the_report_again_without_the_saves(mp, tmp_path, monkeypatch):
+    mounts = _saves(tmp_path, monkeypatch, mp, 'RosterCustom0')
+    sent = Sent(monkeypatch)
+    plain = sent.send
+
+    def old_server(base, body, **k):
+        if 'attach' in json.loads(gzip.decompress(body)):
+            raise CR.TooBig('The report is too big to send.')
+        return plain(base, body)
+    monkeypatch.setattr(CR, 'send', old_server)
+    _game(mp, monkeypatch, tmp_path, mounts + CRASH_LOG, reports=True)
+    assert len(sent.bodies) == 1 and 'attach' not in sent.bodies[0]
+    assert sent.bodies[0]['meta']['saves_left_out'] == 'server before 1.03'
+    assert mp.report['note'] == 'Report sent (id rid1).'
+    assert CR.load_sent(mp.saves_sent) == {}        # not remembered: a 1.03 server gets them with the next crash
+
+
+def test_a_413_without_saves_is_still_a_failed_report(mp, tmp_path, monkeypatch):
+    Sent(monkeypatch, send_error=CR.TooBig('The report is too big to send.'))
+    _game(mp, monkeypatch, tmp_path, CRASH_LOG, reports=True)
+    assert 'too big' in MC.gamelogs.entries()[0]['error']
+
+
 def test_consent_off_sends_nothing_on_a_crash_or_an_early_end(mp, tmp_path, monkeypatch):
     sent = Sent(monkeypatch, answers=[(True, 16)])
     _game(mp, monkeypatch, tmp_path, CRASH_LOG, reports=False)
@@ -1623,7 +1685,17 @@ def test_a_reports_answer_must_be_yes_or_no(mp):
 
 def test_the_view_carries_the_reports_state(mp):
     view = mp.view()
-    assert view['reports'] == {'on': False, 'asked': False, 'seen': False, 'busy': False, 'note': '', 'error': ''}
+    assert view['reports'] == {'on': False, 'asked': False, 'seen': False, 'told': False, 'busy': False, 'note': '',
+                               'error': ''}
+
+
+def test_the_notice_that_names_the_saves_is_told_once_and_remembered(mp):
+    """1.03: a player who saw the 1.01 notice (reports on) is shown the notice once more, now naming the saves."""
+    mp.reports_seen = True
+    assert mp.view()['reports']['on'] is True and mp.view()['reports']['told'] is False
+    assert mp.notice_seen() == {'ok': True}
+    assert mp.view()['reports']['told'] is True and mp.ctl.prefs['multiplayer']['saves_told'] is True
+    assert MC.MultiplayerCtl(mp.ctl).saves_told is True
 
 
 # --- 1.01: reports on by default, every game's end, the kept log (plan C1, C2) -------------------------------------
@@ -2656,6 +2728,68 @@ def test_the_roster_differ_note_names_the_matchs_roster_and_the_way_to_get_it():
     assert out[3].endswith("downloads the match's roster.")
 
 
+
+def test_a_live_rink_drops_its_waiting_line_once_frames_come():
+    """1.03 A5: a rink drawn before its first frames says "Waiting for the game"; the first draw with frames clears it
+    (it stayed until the first goal when the rink's first flash state matched "no goal")."""
+    import pathlib
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('no node here to run the page function')
+    page = (pathlib.Path(MC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'liverink.js').read_text(encoding='utf-8')
+    assert "key: ''," not in page                       # the rink's first state is "nothing drawn", never "no goal"
+    start = page.index('export function flashRink')
+    body = page[start:page.index('\n}\n', start) + 3].replace('export ', '', 1)
+    script = '\n'.join([
+        'const GOAL_MS = 5000;', body,
+        "const dom = {key: null, msg: {textContent: 'Waiting for the game'}, root: {classList: {toggle() {}}}, nets: []};",
+        'flashRink(dom, [], 1000, false);',
+        'const first = dom.msg.textContent;',
+        "flashRink(dom, [{at: 900, side: 0, net: 1, team: 'PIT'}], 1000, false);",
+        'console.log(JSON.stringify([first, dom.msg.textContent]));'])
+    out = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True,
+                                    encoding='utf-8').stdout)
+    assert out == ['', 'Goal · PIT']
+
+
+def test_a_live_row_calls_a_player_home_or_away_only_on_an_exact_team_tie():
+    """1.03 step 2: the frames' score and shots are [home, away] while the match row lists me first, and live players
+    rarely have a team yet. A row colours its players home/away (and shows a bare score) only when both team codes tie
+    the frames' teams; otherwise the names stay as listed and the score names the teams. Period words as the rows say."""
+    import pathlib
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('no node here to run the page function')
+    page = (pathlib.Path(MC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'liverink.js').read_text(encoding='utf-8')
+    def fn(name):
+        start = page.index('export function ' + name)
+        return page[start:page.index('\n}\n', start) + 3].replace('export ', '', 1)
+    me, them = {'name': 'Ann', 'you': True, 'team': 'MTL'}, {'name': 'Cy', 'team': 'TOR'}
+    cases = [
+        [{'players': [me, them]}, {'teams': ['TOR', 'MTL']}],          # I am away: swapped
+        [{'players': [{**me, 'team': 'TOR'}, {**them, 'team': 'MTL'}]}, {'teams': ['TOR', 'MTL']}],   # I am home
+        [{'players': [{'name': 'Ann'}, {'name': 'Cy'}]}, {'teams': ['TOR', 'MTL']}],   # no teams yet
+        [{'players': [me, {**them, 'team': 'BOS'}]}, {'teams': ['TOR', 'MTL']}],       # one tie only
+        [{'players': [me, them]}, None],
+    ]
+    script = '\n'.join([fn('liveSides'), fn('periodName'),
+        'const cases = ' + json.dumps(cases) + ';',
+        'console.log(JSON.stringify({sides: cases.map(([m, i]) => { const s = liveSides(m, i); '
+        'return [s.tied, s.left && s.left.name, s.right && s.right.name]; }), '
+        'periods: [0, 1, 2, 3, 4, 5, 2.5].map(periodName)}));'])
+    out = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True,
+                                    encoding='utf-8').stdout)
+    assert out['sides'] == [[True, 'Cy', 'Ann'], [True, 'Ann', 'Cy'], [False, 'Ann', 'Cy'], [False, 'Ann', 'Cy'],
+                            [False, 'Ann', 'Cy']]
+    assert out['periods'] == ['', '1st', '2nd', '3rd', 'OT', '2OT', '']
+    # one rink per row, big or small by a class; the frames poll asks only for the rows shown (LIVE_MAX)
+    assert 'export const LIVE_MAX = 20;' in page and 'live.slice(0, LIVE_MAX)' in page
+    assert "p.newest > 0" in page                     # a game with no frames yet does not pull the whole window again
+
 def test_a_laggy_match_leaves_a_vpn_line_until_the_next_game(mp, monkeypatch):
     """1.01 O2: players on a VPN got no hint. The worst ping of the last game's match (the server's link figures, Play's
     or a lobby's) at NHL 19's own red (200 ms) or above puts one line on the tab; the next game starts it over."""
@@ -2710,3 +2844,959 @@ def test_in_a_lobby_a_dns_failure_is_named_too(mp):
         mp.service.fail = LC.LobbyDown('the lobby service did not answer (timed out)')
         mp.poll_once()
     assert mp.view()['error'] == 'The lobby service did not answer. Still trying.'
+
+
+# --- 1.03 L1/L5: the live score of the player's own match rides on the lobby `state` ask -----------------------------
+class FakeReader:
+    made = []
+
+    def __init__(self, pid, log_path, log=None, **kw):
+        self.pid, self.log_path, self.closed, self.asked, self.stopped = pid, log_path, False, 0, ''
+        self.value = {'score': [1, 0], 'period': 2, 'clock': 754, 'teams': ['BOS', 'TOR']}
+        FakeReader.made.append(self)
+
+    def snapshot(self):
+        self.asked += 1
+        return None if self.closed else self.value
+
+    def close(self):
+        self.closed = True
+        self.stopped = self.stopped or 'closed'     # as livegame.Reader.close
+
+
+@pytest.fixture
+def live(mp, monkeypatch):
+    FakeReader.made = []
+    monkeypatch.setattr(MC.livegame, 'available', lambda: True)
+    monkeypatch.setattr(MC.livegame, 'Reader', FakeReader)
+    return FakeReader.made
+
+
+def live_calls(mp):
+    return [c for c in mp.service.calls if c[0] == 'state' and 'live' in c]
+
+
+def test_the_lobby_game_gets_a_reader_and_its_score_goes_with_the_state_ask(mp, monkeypatch, live):
+    good_checks(mp)
+    rig = Rig(mp, monkeypatch)
+    start_lobby(mp)
+    seen = []
+
+    def sleep(s):
+        rig.events.append(('sleep', s))
+        if s == MC.WATCH_POLL:          # while the game runs: the poller's turn
+            mp.poll_once()
+            seen.append(live_calls(mp))
+    mp.sleep = sleep
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()                  # the lobby says matched before the watch's looks
+    mp._launch_job()
+    assert len(live) == 1 and live[0].pid == 1
+    assert live[0].log_path == launch.log_path(mp.ctl.setup.known_emulator())
+    sent = live_calls(mp)
+    assert sent and sent[-1][3:] == ('live', {'score': [1, 0], 'period': 2, 'clock': 754, 'teams': ['BOS', 'TOR']})
+    assert live[0].closed and mp.live_reader is None            # the game closed: the handle with it
+
+
+def test_no_score_goes_before_the_lobby_says_matched(mp, live):
+    start_lobby(mp)
+    mp.live_reader, mp.live_for = FakeReader(1, 'log'), (mp.code, mp.token)
+    mp.poll_once()
+    mp.poll_once()
+    assert live_calls(mp) == [] and mp.live_reader.asked == 0
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()                  # this answer says matched
+    mp.poll_once()
+    assert len(live_calls(mp)) == 1
+
+
+def test_an_older_server_stops_the_reader(mp, live):
+    start_lobby(mp)
+    mp.service.live_ok = None
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = (mp.code, mp.token)
+    mp.poll_once()
+    assert reader.closed and mp.live_reader is None
+    mp.poll_once()
+    assert len(live_calls(mp)) == 1
+
+
+def test_a_score_the_server_did_not_keep_does_not_stop_the_reader(mp, live):
+    """live_ok False: this one report was not kept (the match not on the server's ice yet); the next one goes."""
+    start_lobby(mp)
+    mp.service.live_ok = False
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = (mp.code, mp.token)
+    mp.poll_once()
+    mp.poll_once()
+    assert not reader.closed and len(live_calls(mp)) == 2
+
+
+def test_a_reader_bug_stops_the_reader_not_the_state_ask(mp, live, monkeypatch):
+    monkeypatch.setattr(MC.jobs, 'log_block', lambda err, what: None)
+    start_lobby(mp)
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = (mp.code, mp.token)
+    reader.snapshot = lambda: 1 / 0
+    before = len(mp.service.calls)
+    mp.poll_once()
+    assert reader.closed and mp.live_reader is None and len(mp.service.calls) == before + 1
+
+
+def test_switched_off_no_reader_is_made_and_a_running_one_closes(mp, monkeypatch, live):
+    assert mp.share_live is True                            # on unless the player turns it off (L5)
+    assert mp.view()['you']['hud']['live'] is True and mp.view()['you']['hud']['live_available'] is True
+    assert MC.MultiplayerCtl.CALLS['mp_set_live'] == 'set_live'
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = (mp.code, mp.token)
+    assert mp.set_live(False) == {'ok': True}
+    assert reader.closed and mp.live_reader is None and mp.ctl.prefs['multiplayer']['live'] is False
+    good_checks(mp)
+    Rig(mp, monkeypatch)
+    start_lobby(mp)
+    mp._launch_job()
+    assert len(live) == 1                                   # only the one made by hand above
+    assert MC.MultiplayerCtl(mp.ctl).share_live is False     # remembered
+
+
+def test_column_one_folds_and_the_choice_is_remembered(mp):
+    assert mp.view()['you']['hidden'] is False                  # shown at first
+    assert MC.MultiplayerCtl.CALLS['mp_set_you_hidden'] == 'set_you_hidden'
+    assert mp.set_you_hidden(True) == {'ok': True}
+    assert mp.view()['you']['hidden'] is True and mp.ctl.prefs['multiplayer']['you_hidden'] is True
+    assert MC.MultiplayerCtl(mp.ctl).you_hidden is True         # remembered: the window itself keeps no storage
+    mp.set_you_hidden(0)
+    assert MC.MultiplayerCtl(mp.ctl).view()['you']['hidden'] is False
+
+
+def test_no_reader_off_windows(mp, monkeypatch, live):
+    monkeypatch.setattr(MC.livegame, 'available', lambda: False)
+    good_checks(mp)
+    Rig(mp, monkeypatch)
+    start_lobby(mp)
+    mp._launch_job()
+    assert live == [] and mp.view()['you']['hud']['live_available'] is False
+
+
+def test_a_game_this_lobby_did_not_start_gets_no_reader(mp, monkeypatch, live):
+    """A Next round in a game left open (hooked=False): no process of this start to read. Play's games never come here."""
+    good_checks(mp)
+    Rig(mp, monkeypatch, seq=(True, True, False))
+    start_lobby(mp)
+    mp._watch('emu', hooked=False)
+    assert live == []
+
+
+def test_no_score_goes_once_the_lobby_answer_is_no_longer_matched(mp, live):
+    start_lobby(mp)
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = (mp.code, mp.token)
+    mp.poll_once()
+    assert len(live_calls(mp)) == 1
+    mp.service.lobby['players'][0]['stage'] = 'lobby'
+    mp.poll_once()                  # this answer says not matched
+    asked = reader.asked
+    mp.poll_once()
+    assert len(live_calls(mp)) == 2 and reader.asked == asked
+
+
+def test_a_reader_from_another_lobby_feeds_nothing(mp, live):
+    start_lobby(mp)
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = ('OTHER', 'tok')
+    mp.poll_once()
+    mp.poll_once()
+    assert live_calls(mp) == [] and reader.asked == 0
+
+
+def test_a_reader_that_gave_up_is_let_go(mp, live):
+    start_lobby(mp)
+    mp.service.lobby['players'][0]['stage'] = 'matched'
+    mp.poll_once()
+    reader = mp.live_reader = FakeReader(1, 'log')
+    mp.live_for = (mp.code, mp.token)
+    reader.stopped = 'live score off: no live game data found'
+    reader.value = None
+    mp.poll_once()
+    assert mp.live_reader is None and reader.closed and live_calls(mp) == []
+
+
+# --- 1.03: live scores of games started from Play (a match the game found itself, no lobby) -------------------------
+FRESH = {'age': 0.5, 'ping': 40}
+GRACE_ASKS = int(MC.PLAY_LIVE_GRACE // MC.LINK_POLL) + 2     # link asks with no figures until a reader is let go
+
+
+class PlayProc(Proc):
+    pid = 4242
+
+
+def play_rig(mp, monkeypatch, answers, kept=True):
+    """The Play watch with a clock. answers: the server's link figures per ask, in order (None: none, the menus);
+    kept: its live_ok (None: an older server that does not answer it). Returns the sleeps and the asks."""
+    t = [0.0]
+    gaps, asks = [], []
+    mp.set_ext('16349')
+    mp.now = lambda: t[0]
+
+    def sleep(s):
+        gaps.append(s)
+        t[0] += s
+    mp.sleep = sleep
+    monkeypatch.setattr(MC.launch, 'log_path', lambda emu: f'{emu}.log')
+
+    def link(ext):
+        asks.append(None)
+        return answers.pop(0) if answers else None
+
+    def link_live(ext, value):
+        asks.append(value)
+        got = answers.pop(0) if answers else None
+        return {'link': got, **({} if kept is None else {'live_ok': kept})}
+    mp.service.link, mp.service.link_live = link, link_live
+    return gaps, asks
+
+
+def test_a_play_game_sends_its_live_score_while_its_match_is_on(mp, monkeypatch, live):
+    """1.03 (owner: "what about the games not run from lobby ... Faceoff doesn't have lobbies it's all ingame"): a
+    reader is made once the server has the game's link figures (a match is on), the score rides on the link ask every
+    LINK_POLL, and the reader goes PLAY_LIVE_GRACE after the last figures (the match is over)."""
+    answers = [None, FRESH, FRESH, FRESH] + [None] * GRACE_ASKS
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(live) == 1 and (live[0].pid, live[0].log_path) == (4242, 'emu.exe.log')
+    value = live[0].value
+    assert asks[:4] == [None, None, value, value]       # the menus, then figures: the reader starts, then it reads
+    assert gaps[:3] == [MC.LAG_POLL, MC.LAG_POLL, MC.LINK_POLL]     # quick asks while a reader runs (corner off)
+    assert live[0].closed and mp.play_reader is None and gaps[-1] == MC.LAG_POLL
+
+
+def test_each_match_of_a_play_game_gets_its_own_reader(mp, monkeypatch, live):
+    """A Play session is many matches in one emulator run: the reader that was sized for one match goes with its match,
+    and the next match's figures make a new one (a fresh scan)."""
+    answers = [FRESH, FRESH] + [None] * GRACE_ASKS + [FRESH, FRESH]
+    play_rig(mp, monkeypatch, answers)
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(live) == 2 and live[0].closed
+    assert live[1].closed                               # the game closed: the second one with it
+
+
+def test_a_play_reader_that_gave_up_is_not_made_again_in_that_match(mp, monkeypatch, live):
+    """A reader that found nothing (six scans) or failed a read is not made again for the same match (each scan reads
+    the guest heap); the next match gets one."""
+    answers = [FRESH, FRESH, FRESH, FRESH] + [None] * GRACE_ASKS + [FRESH, FRESH]
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+    real = MC.livegame.Reader
+
+    def gives_up(*a, **kw):
+        r = real(*a, **kw)
+        if len(live) == 1:
+            r.stopped = 'live score off: no live game data found'
+        return r
+    monkeypatch.setattr(MC.livegame, 'Reader', gives_up)
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(live) == 2 and live[0].closed
+
+
+def test_an_older_server_gets_no_play_score_for_the_rest_of_the_game(mp, monkeypatch, live):
+    answers = [FRESH, FRESH, FRESH] + [None] * GRACE_ASKS + [FRESH, FRESH]
+    gaps, asks = play_rig(mp, monkeypatch, answers, kept=None)
+    logged = []
+    mp.ctl.host.log = logged.append
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(live) == 1 and live[0].closed
+    assert len([a for a in asks if a is not None]) == 1
+    assert any('takes no live scores' in line for line in logged)
+
+
+def test_a_score_the_server_did_not_keep_does_not_stop_the_play_reader(mp, monkeypatch, live):
+    answers = [FRESH, FRESH, FRESH, FRESH]
+    gaps, asks = play_rig(mp, monkeypatch, answers, kept=False)
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(live) == 1 and len([a for a in asks if a is not None]) == 3
+
+
+def test_the_switch_closes_a_play_reader_at_once_and_on_again_makes_one(mp, monkeypatch, live):
+    answers = [FRESH] * 8
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+    step = [0]
+    sleep = mp.sleep
+
+    def switching(s):
+        step[0] += 1
+        if step[0] == 3:
+            mp.set_live(False)
+        elif step[0] == 6:
+            mp.set_live(True)
+        sleep(s)
+    mp.sleep = switching
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(live) == 2 and live[0].closed
+    assert asks[2:5] == [None, None, None]              # off: no score went
+    assert asks[-1] is not None
+
+
+def test_a_play_reader_bug_stops_the_reader_not_the_link_ask(mp, monkeypatch, live):
+    monkeypatch.setattr(MC.jobs, 'log_block', lambda err, what: None)
+    answers = [FRESH] * 5
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+
+    def boom():
+        raise RuntimeError('a bug')
+    real = MC.livegame.Reader
+
+    def buggy(*a, **kw):
+        r = real(*a, **kw)
+        r.snapshot = boom
+        return r
+    monkeypatch.setattr(MC.livegame, 'Reader', buggy)
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(asks) == 5 and all(a is None for a in asks)
+    assert len(live) == 1 and live[0].closed            # not made again in the same match
+
+
+@pytest.mark.parametrize('case', ['no emulator path', 'not Windows', 'switched off', 'in a lobby'])
+def test_no_play_reader_without_what_it_needs(mp, monkeypatch, live, case):
+    answers = [FRESH] * 3
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+    emu = 'emu.exe'
+    if case == 'no emulator path':
+        emu = None
+    elif case == 'not Windows':
+        monkeypatch.setattr(MC.livegame, 'available', lambda: False)
+    elif case == 'switched off':
+        mp.set_live(False)
+    else:
+        mp.code = 'K7M2Q'                               # a lobby's own poll sends its score
+    mp._open_link_loop(PlayProc(3), emu=emu)
+    assert live == [] and all(a is None for a in asks) and gaps == [MC.LAG_POLL] * 3
+
+
+def test_a_replaced_play_watch_closes_its_reader(mp, monkeypatch, live):
+    answers = [FRESH] * 4
+    play_rig(mp, monkeypatch, answers)
+    sleep = mp.sleep
+    step = [0]
+
+    def replaced(s):
+        step[0] += 1
+        if step[0] == 3:
+            mp.open_link = object()                     # a newer game's watch took over
+        sleep(s)
+    mp.sleep = replaced
+    mp._open_link_loop(PlayProc(4), emu='emu.exe')
+    assert len(live) == 1 and live[0].closed
+
+
+def test_the_play_start_hands_the_emulator_to_the_watch(mp, monkeypatch):
+    made = []
+    monkeypatch.setattr(MC.threading, 'Thread', lambda **kw: made.append(kw) or type('T', (), {
+        'start': lambda s: None, 'is_alive': lambda s: True})())
+    mp.watch_open_link(PlayProc(1), 'emu.exe')
+    assert made[0]['args'][2] == 'emu.exe'      # patch_ctl.play's side: test_setup_controller
+
+
+def test_a_watch_replaced_during_its_ask_makes_no_reader_and_leaves_the_new_ones(mp, monkeypatch, live):
+    """Review of 05f98a6: the old watch can be inside its link ask when a new game's watch replaces it; it must not make
+    a reader then (it would take the new watch's place and close the new watch's reader)."""
+    answers = [FRESH, FRESH]
+    play_rig(mp, monkeypatch, answers)
+    newer = FakeReader(99, 'new.log')
+    link = mp.service.link
+
+    def replaced_meanwhile(ext):
+        mp.open_link, mp.play_reader = object(), newer          # the new game's watch, with its reader
+        return link(ext)
+    mp.service.link = replaced_meanwhile
+    mp._open_link_loop(PlayProc(2), emu='emu.exe')
+    assert live == [newer] and not newer.closed and mp.play_reader is newer
+
+
+def test_the_switch_going_off_while_a_play_reader_is_made_closes_it(mp, monkeypatch, live):
+    """Review of 05f98a6: set_live(False) between the share check and the reader taking its place found nothing to
+    close; the reader lived on until its match was over."""
+    answers = [FRESH, FRESH, FRESH]
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+
+    def made_while_switched_off(*a, **kw):
+        r = FakeReader(*a, **kw)
+        mp.set_live(False)                                      # the UI thread, meanwhile
+        return r
+    monkeypatch.setattr(MC.livegame, 'Reader', made_while_switched_off)
+    link, seen = mp.service.link, []
+
+    def link_noting(ext):
+        seen.append((live[0].closed, mp.play_reader) if live else None)
+        return link(ext)
+    mp.service.link = link_noting
+    mp._open_link_loop(PlayProc(3), emu='emu.exe')
+    assert len(live) == 1 and seen[1:] == [(True, None), (True, None)]     # closed at once, not at the game's end
+    assert all(a is None for a in asks)
+
+
+# --- 1.03 A: the moving rink's frames (replayup / replaylocal through the controller) ----------------------------------
+def _frames_store(mp, monkeypatch, t):
+    import overtime_roster.app.replayup as RUP
+    mp.now = lambda: t[0]
+    mp.replay_store = {'url': 'https://store.example:42273', 'pin': 'ab' * 32}
+    monkeypatch.setattr(mp, '_live_wanted', lambda playing: True)
+    calls = []
+    answer = {'now': 5000, 'matches': {
+        '4242': {'period': 1, 'clock': 900, 'score': [1, 0], 'teams': ['NJD', 'TOR'],
+                 'puck': [[1000, 1, 2], [900, 3, 4], [1100, 500, 2]], 'skaters': [[1000, [1, 2], [3, 4]]]},
+        'x': {'puck': []}, '9': 'junk'}}
+
+    def fetch(url, pin, since, ids, timeout=None):
+        calls.append((url, pin, since, ids))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(RUP, 'fetch_live', fetch)
+    return calls
+
+
+def test_live_frames_are_rate_limited_gated_and_rechecked(mp, monkeypatch):
+    t = [100.0]
+    calls = _frames_store(mp, monkeypatch, t)
+    got = mp.live_frames(1000, [4242])
+    assert got['ok'] is True and got['now'] == 5000
+    assert got['matches'] == {'4242': {'period': 1, 'clock': 900, 'score': [1, 0], 'teams': ['NJD', 'TOR'],
+                                       'puck': [[1000, 1, 2]], 'skaters': [[1000, [1, 2], [3, 4]]]}}
+    assert calls == [('https://store.example:42273', 'ab' * 32, 1000, [4242])]
+    assert mp.live_frames(1000, [4242]) == {'ok': False, 'early': True}          # inside 0.8 s: no ask
+    t[0] = 100.9
+    assert mp.live_frames(1000, [4242])['ok'] is True and len(calls) == 2
+
+
+def test_live_shots_reach_the_page_and_bad_shots_drop_alone(mp, monkeypatch):
+    import overtime_roster.app.replayup as RUP
+    t = [100.0]
+    _frames_store(mp, monkeypatch, t)
+    monkeypatch.setattr(RUP, 'fetch_live', lambda *a, **k: {'now': 5000, 'matches': {
+        '1': {'score': [1, 0], 'shots': [12, 9], 'puck': []}, '2': {'score': [2, 2], 'shots': [12, 900], 'puck': []}}})
+    got = mp.live_frames(1000, [1, 2])['matches']
+    assert got['1']['shots'] == [12, 9]
+    assert got['2']['score'] == [2, 2] and 'shots' not in got['2']        # the score stays, only the shots go
+
+
+def test_live_frames_say_no_when_not_wanted_or_not_asked_right(mp, monkeypatch):
+    import overtime_roster.app.replayup as RUP
+    t = [10.0]
+    calls = _frames_store(mp, monkeypatch, t)
+    monkeypatch.setattr(mp, '_live_wanted', lambda playing: False)
+    assert mp.live_frames(1000, [4242]) == {'ok': False}
+    assert calls == []
+    monkeypatch.setattr(mp, '_live_wanted', lambda playing: True)
+    t[0] = 20.0
+    assert mp.live_frames(-1, [4242]) == {'ok': False}
+    t[0] = 30.0
+    assert mp.live_frames(1, ['x', True, 0]) == {'ok': False}
+    t[0] = 40.0
+    mp.replay_store = None
+    assert mp.live_frames(1, [4242]) == {'ok': False}
+    t[0] = 50.0
+    mp.replay_store = {'url': 'https://store.example:42273', 'pin': 'ab' * 32}
+    monkeypatch.setattr(RUP, 'fetch_live', lambda *a, **k: (_ for _ in ()).throw(OSError('down')))
+    assert mp.live_frames(1, [4242]) == {'ok': False}
+    t[0] = 60.0
+    monkeypatch.setattr(RUP, 'fetch_live', lambda *a, **k: ['not', 'a', 'dict'])
+    assert mp.live_frames(1, [4242]) == {'ok': False}
+
+
+def test_the_store_pin_is_remembered_only_when_it_is_checked(mp):
+    mp._store_remember({'url': 'https://s.example:42273', 'pin': 'AB' * 32})
+    assert mp.replay_store == {'url': 'https://s.example:42273', 'pin': 'ab' * 32}
+    mp._store_remember({'url': 'http://s.example', 'pin': 'ab' * 32})
+    assert mp.replay_store is None
+    mp._store_remember({'url': 'https://s.example', 'pin': 'nope'})
+    assert mp.replay_store is None
+
+
+def test_a_ticket_starts_one_uploader_and_its_end_stops_it(mp, monkeypatch):
+    import overtime_roster.app.replayup as RUP
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (_ for _ in ()).throw(OSError('no store in this test')))
+    ticket = {'url': 'https://127.0.0.1:9', 'pin': 'ab' * 32, 'match': 4242, 'side': 0, 'exp': 10 ** 10,
+              'sig': 'sig-1'}
+    mp.share_live = True
+    mp.attach_frame_source(RUP.FakeSource())
+    mp._replay_ticket(ticket)
+    up = mp.uploader
+    assert up is not None and up.match == 4242 and up.alive()
+    mp._replay_ticket(dict(ticket))                     # the same ticket keeps the running upload
+    assert mp.uploader is up
+    mp._replay_ticket(None)                             # the match is over: no ticket, no upload
+    assert mp.uploader is None and not up.alive()
+    mp._replay_ticket({'url': 'http://nope', 'match': 1})   # a bad ticket is ignored
+    assert mp.uploader is None
+    mp.share_live = False
+    mp._replay_ticket(ticket)                            # sharing off: nothing starts
+    assert mp.uploader is None
+    mp.share_live = True
+    mp.attach_frame_source(None)                        # no source (today): dormant
+    assert mp.uploader is None
+    mp._replay_ticket(ticket)
+    assert mp.uploader is None
+
+
+
+def test_a_store_refusal_holds_that_match_and_seat_until_the_match_ends(mp, monkeypatch):
+    """A 403/413 (or a wrong certificate) is final for that match and seat: the next answer's fresh ticket does not
+    start a new upload every poll; a different seat, or the next match (after an answer with no ticket), does."""
+    import time as _time
+    import overtime_roster.app.replayup as RUP
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (403, b''))
+    ticket = {'url': 'https://127.0.0.1:9', 'pin': 'ab' * 32, 'match': 4242, 'side': 0, 'exp': 10 ** 10, 'sig': 'a'}
+    mp.share_live = True
+    mp.attach_frame_source(RUP.FakeSource([{'puck': [[1000, 1, 2]], 'skaters': []}] * 50))
+    mp._replay_ticket(ticket)
+    up = mp.uploader
+    deadline = _time.monotonic() + 5
+    while up.alive() and _time.monotonic() < deadline:
+        _time.sleep(0.01)
+    assert up.reason == 'refused 403'
+    mp._replay_ticket(dict(ticket, exp=10 ** 10 + 60, sig='b'))   # the same match and seat: held, no new upload
+    assert mp.uploader is None and mp.replay_held == ('https://127.0.0.1:9', 4242, 0)
+    mp._replay_ticket(dict(ticket, sig='c'))
+    assert mp.uploader is None and mp.replay_held is not None
+    mp._replay_ticket(None)                                         # the match is over: the hold goes with it
+    assert mp.uploader is None and mp.replay_held is None
+    mp._replay_ticket(dict(ticket, match=4243, sig='d'))            # the next match: a new upload
+    assert mp.uploader is not None and mp.uploader is not up and mp.uploader.match == 4243
+    mp._replay_ticket(None)
+
+
+
+def test_a_held_match_stops_the_own_sampler_too(mp, monkeypatch):
+    """Held is "no source": the sampler this app made for the refused upload stops (nothing reads its tap)."""
+    import time as _time
+    import overtime_roster.app.livegame as LG
+    import overtime_roster.app.replayup as RUP
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (413, b''))
+    made = []
+
+    class FakeSampler:
+        def __init__(self, reader, log=None):
+            self.reader, self.stopped = reader, ''
+            made.append(self)
+
+        def start(self):
+            return self
+
+        def tap(self):
+            return RUP.FakeSource([{'puck': [[1000, 1, 2]], 'skaters': []}] * 50)
+
+        def stop(self, why='closed'):
+            self.stopped = why
+
+    class R:
+        stopped = ''
+
+    monkeypatch.setattr(LG, 'Sampler', FakeSampler)
+    monkeypatch.setattr(LG, 'available', lambda: True)
+    mp.share_live, mp.live_reader = True, R()
+    ticket = {'url': 'https://127.0.0.1:9', 'pin': 'ab' * 32, 'match': 9, 'side': 1, 'exp': 10 ** 10, 'sig': 'a'}
+    mp._replay_ticket(ticket)
+    up = mp.uploader
+    deadline = _time.monotonic() + 5
+    while up.alive() and _time.monotonic() < deadline:
+        _time.sleep(0.01)
+    assert up.reason == 'refused 413' and not made[0].stopped
+    mp._replay_ticket(dict(ticket, sig='b'))
+    assert mp.uploader is None and made[0].stopped and mp.own_sampler is None and len(made) == 1
+    mp._replay_ticket(dict(ticket, sig='c'))                        # still held: no new sampler either
+    assert len(made) == 1 and mp.uploader is None
+
+
+def test_every_play_link_answer_feeds_the_uploader_so_one_without_a_ticket_stops_it(mp, monkeypatch, live):
+    """Both Play asks hand their ticket, or None, to the uploader: the in-match link_live ask always, the menus' link
+    ask once the match's reader is gone (a pause, where the reader stays, keeps the upload). An answer without a
+    ticket after the match stops the upload on either path."""
+    answers = [None, FRESH, FRESH] + [None] * GRACE_ASKS
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+    calls = []
+    monkeypatch.setattr(mp, '_replay_ticket', lambda t: calls.append(t))
+    mp._open_link_loop(PlayProc(len(answers)), emu='emu.exe')
+    assert len(calls) == len(asks) and all(c is None for c in calls)
+    assert asks[-1] is None and calls[-1] is None       # the last ask is a menus link ask: it stopped the upload
+
+
+def test_a_lobby_answer_without_a_ticket_stops_the_upload(mp, monkeypatch):
+    """The lobby path: every state answer goes through _apply, which hands its replay_ticket (or None) on."""
+    calls = []
+    monkeypatch.setattr(mp, '_replay_ticket', lambda t: calls.append(t))
+    mp.code, mp.token = 'ABCD', 'tok'
+    mp._apply({'you': 0, 'players': [], 'replay_ticket': {'match': 1}})
+    mp._apply({'you': 0, 'players': []})
+    assert calls == [{'match': 1}, None]
+
+
+def test_a_ticket_with_no_attached_source_samples_the_read_game_and_its_end_stops_the_sampler(mp, monkeypatch):
+    import overtime_roster.app.livegame as LG
+    import overtime_roster.app.replayup as RUP
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (_ for _ in ()).throw(OSError('no store in this test')))
+    made = []
+
+    class FakeSampler:
+        def __init__(self, reader, log=None):
+            self.reader, self.stopped = reader, ''
+            made.append(self)
+
+        def start(self):
+            return self
+
+        def tap(self):
+            return RUP.FakeSource()
+
+        def stop(self, why='closed'):
+            self.stopped = why
+
+    class R:
+        stopped = ''
+
+    monkeypatch.setattr(LG, 'Sampler', FakeSampler)
+    monkeypatch.setattr(LG, 'available', lambda: True)
+    ticket = {'url': 'https://127.0.0.1:9', 'pin': 'ab' * 32, 'match': 7, 'side': 1, 'exp': 10 ** 10, 'sig': 'a'}
+    mp.share_live = True
+    mp._replay_ticket(ticket)
+    assert mp.uploader is None and not made              # no reader: no positions, no upload
+    mp.live_reader = R()
+    mp._replay_ticket(ticket)
+    up = mp.uploader
+    assert up is not None and len(made) == 1 and made[0].reader is mp.live_reader
+    mp._replay_ticket(dict(ticket, exp=10 ** 10 + 60, sig='b'))     # the next answer's fresh ticket: the same upload
+    assert mp.uploader is up and len(made) == 1
+    mp.live_reader = R()                                 # a new reader (the next match): a new sampler, a new upload
+    mp._replay_ticket(dict(ticket, sig='c'))
+    assert len(made) == 2 and made[0].stopped and mp.uploader is not up
+    mp._replay_ticket(None)
+    assert mp.uploader is None and made[1].stopped and mp.own_sampler is None
+
+
+def test_offline_games_are_recorded_while_the_switch_is_on(mp, monkeypatch, tmp_path):
+    import overtime_roster.app.gamerec as GR
+    import overtime_roster.app.livegame as LG
+    from overtime_roster.app import launch
+    made = []
+
+    class FakeLocal:
+        def __init__(self, pid, log_path, folder, log=None):
+            self.polls, self.closed, self.held = [], False, False
+            made.append(self)
+
+        def poll(self, online=False):
+            self.polls.append(online)
+
+        def close(self):
+            self.closed = True
+
+    class Proc:
+        pid = 5
+
+    monkeypatch.setattr(GR, 'LocalGame', FakeLocal)
+    monkeypatch.setattr(LG, 'available', lambda: True)
+    monkeypatch.setattr(launch, 'log_path', lambda emu: 'shad_log.txt')
+    mp.replay_dir = str(tmp_path)
+    assert MC.MultiplayerCtl(mp.ctl).record_local is True     # on by default
+    mp.record_local = True
+    local = mp._play_local(None, Proc(), object(), online=False)
+    local = mp._play_local(local, Proc(), object(), online=True)
+    assert len(made) == 1 and made[0].polls == [False, True]
+    mp.set_record(False)
+    assert mp._play_local(local, Proc(), object(), online=False) is None and made[0].closed
+    mp.set_record(True)
+    monkeypatch.setattr(LG, 'available', lambda: False)  # not Windows: nothing
+    assert mp._play_local(None, Proc(), object(), online=False) is None and len(made) == 1
+
+
+def test_the_play_watch_shows_its_offline_recording_to_the_live_view(mp, monkeypatch, tmp_path):
+    """U7: the Live view looks at the Play watch's offline recording while it runs, and not after."""
+    import overtime_roster.app.gamerec as GR
+    import overtime_roster.app.livegame as LG
+    from overtime_roster.app import launch
+
+    class FakeLocal:
+        def __init__(self, pid, log_path, folder, log=None):
+            self.held, self.sampler = False, None
+
+        def poll(self, online=False):
+            pass
+
+        def close(self):
+            pass
+
+    class Proc:
+        pid = 5
+
+    monkeypatch.setattr(GR, 'LocalGame', FakeLocal)
+    monkeypatch.setattr(LG, 'available', lambda: True)
+    monkeypatch.setattr(launch, 'log_path', lambda emu: 'shad_log.txt')
+    mp.replay_dir = str(tmp_path)
+    mp.record_local = True
+    local = mp._play_local(None, Proc(), object(), online=False)
+    assert mp.local_game is local
+    mp.set_record(False)
+    assert mp._play_local(local, Proc(), object(), online=False) is None and mp.local_game is None
+
+
+def test_closing_the_app_writes_the_offline_game_being_recorded(mp):
+    """Owner 2026-12-13: a game played, the app closed, no replay. The window's close ends the recording first."""
+    from overtime_roster.window import main as WM
+    closed = []
+
+    class Game:
+        sampler = None
+
+        def close(self):
+            closed.append(self)
+    game = Game()
+    mp.local_game = game
+    WM.finish_recording(type('Ctl', (), {'parts': {'multiplayer': mp}})())
+    assert closed == [game] and mp.local_game is None
+    WM.finish_recording(type('Ctl', (), {'parts': {'multiplayer': mp}})())     # nothing on: nothing to do
+    WM.finish_recording(None)
+    assert closed == [game]
+
+
+class FakeLiveSampler:
+    def __init__(self):
+        self.on, self.stopped, self.taps, self.rows = True, '', [], {'puck': [], 'skaters': []}
+        self.meta_value = {'teams': ['TBL', 'PIT'], 'period': 1, 'clock': 1125, 'score': [0, 0], 'junk': 1}
+
+    def live(self):
+        return self.on
+
+    def tap(self):
+        sampler = self
+
+        class Tap:
+            def frames(self):
+                got, sampler.rows = sampler.rows, {'puck': [], 'skaters': []}
+                return got
+        t = Tap()
+        self.taps.append(t)
+        return t
+
+    def untap(self, t):
+        self.taps.remove(t)
+
+    def meta(self):
+        return self.meta_value
+
+
+def test_the_live_view_reads_the_offline_game_on_this_pc_only(mp):
+    """U7 (owner 2026-12-13: "show live offline game so i know it works"): mp_local_live gives the offline game's
+    frames in the shape of a live match; one tap, untapped when the game is off; nothing asked of a server."""
+    class Game:
+        sampler = None
+    assert mp.local_live() == {'ok': True, 'on': False}            # no Play watch recording
+    game, sampler = Game(), FakeLiveSampler()
+    mp.local_game = game
+    assert mp.local_live() == {'ok': True, 'on': False}            # the run's reader has not found a game yet
+    game.sampler = sampler
+    mp.now = lambda: 1765050420.0
+    sampler.rows = {'puck': [[1765050419000, 10, -20], [1765050419500, 12, -18], [1765050419600, 'x', 1]],
+                    'skaters': [[1765050419000, [1, 2, 3, 4], [5, 6]]]}
+    sampler.meta_value = dict(sampler.meta_value, hits=[3, 1], attack=[0, 175], pim=[120, -1])   # U8
+    got = mp.local_live()
+    assert got['ok'] is True and got['on'] is True and got['now'] == 1765050420000
+    m = got['match']
+    assert m['teams'] == ['TBL', 'PIT'] and m['score'] == [0, 0] and 'junk' not in m
+    assert m['hits'] == [3, 1] and m['attack'] == [0, 175] and 'pim' not in m     # U8: the stats, re-checked
+    assert m['puck'] == [[1765050419000, 10, -20], [1765050419500, 12, -18]]     # re-checked: the bad row is gone
+    assert m['skaters'] == [[1765050419000, [1, 2, 3, 4], [5, 6]]]
+    assert len(sampler.taps) == 1
+    sampler.rows = {'puck': [[1765050420000, 13, -17]], 'skaters': []}
+    got = mp.local_live(1765050419500)                                      # since: only the newer ones
+    assert got['match']['puck'] == [[1765050420000, 13, -17]] and len(sampler.taps) == 1
+    mp.now = lambda: 1765050440.0                                           # 20 s on: the kept frames are too old
+    assert mp.local_live()['match']['puck'] == []
+    assert mp.local_live('soon') == {'ok': False} and mp.local_live(True) == {'ok': False}
+    sampler.on = False                                                      # between games: off, the tap goes
+    assert mp.local_live() == {'ok': True, 'on': False} and sampler.taps == []
+    sampler.on = True
+    assert mp.local_live()['on'] is True and len(sampler.taps) == 1
+    mp._local_gone(game)                                                    # the Play watch let it go
+    assert mp.local_game is None and sampler.taps == [] and mp.local_live() == {'ok': True, 'on': False}
+    assert MC.MultiplayerCtl.CALLS['mp_local_live'] == 'local_live'
+
+
+def test_local_replays_are_listed_read_and_deleted_here_only(mp, tmp_path, monkeypatch):
+    import gzip
+    import json
+    import overtime_roster.app.replaylocal as RLOC
+    import overtime_roster.app.replayup as RUP
+    mp.replay_dir = str(tmp_path / 'replays')
+    src = RUP.FakeSource([{'puck': [[1765050411000, 1, 1]], 'skaters': []}],
+                         meta_value={'teams': ['NJD', 'TOR'], 'period': 1, 'clock': 900, 'score': [0, 0]})
+    rec = RLOC.Recorder(src, mp.replay_dir, clock=lambda: 1765050411.0, tick=0.01)
+    name = rec.stop()                                     # stop() pulls what is there and writes the game
+    rows = mp.local_replays()
+    assert rows['ok'] is True and [r['id'] for r in rows['replays']] == [name]
+    got = mp.local_replay(name)
+    assert got['ok'] is True and got['replay']['teams'] == {'home': 'NJD', 'away': 'TOR'}
+    assert mp.local_replay('../escape') == {'ok': False}
+    assert mp.local_replay_delete('../escape') == {'ok': False}
+    assert mp.local_replay_delete(name) == {'ok': True}
+    assert mp.local_replay_delete(name) == {'ok': False}
+
+
+def test_an_online_replay_is_fetched_once_cached_and_rechecked(mp, tmp_path, monkeypatch):
+    import gzip
+    import json
+    import overtime_roster.app.replaylocal as RLOC
+    import overtime_roster.app.replayup as RUP
+    doc = {'v': 1, 'kind': 'online', 'teams': {'home': 'NJD', 'away': 'TOR'}, 'score': [2, 1], 'start': 1, 'end': 2,
+           'date': 3, 'goals': [], 'puck': [], 'skaters': [], 'heat': {}}
+    raw = gzip.compress(json.dumps(doc).encode())
+    mp.replay_cache = str(tmp_path / 'cache')
+    assert mp.replay_get('x') == {'ok': False} and mp.replay_get(4242) == {'ok': False}   # no store known yet
+    mp.replay_store = {'url': 'https://store.example:42273', 'pin': 'ab' * 32}
+    seen = []
+
+    def call(url, pin, method, path, **kw):
+        seen.append(path)
+        return 200, raw
+    monkeypatch.setattr(RUP, 'pinned_call', call)
+    got = mp.replay_get(4242)
+    assert got['ok'] is True and got['replay']['score'] == [2, 1] and seen == ['/replay/4242']
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (_ for _ in ()).throw(OSError('down')))
+    assert mp.replay_get(4242)['ok'] is True            # from the cache, no second fetch
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (500, b''))
+    assert mp.replay_get(4243) == {'ok': False}
+    monkeypatch.setattr(RUP, 'pinned_call', lambda *a, **k: (200, b'junk'))
+    assert mp.replay_get(4244) == {'ok': False}
+
+
+def test_a_connection_closed_by_an_old_server_sends_the_report_again_without_the_saves(mp, tmp_path, monkeypatch):
+    """A server before 1.03 answers a big body with 413 before reading it and closes: the sender sees only that."""
+    mounts = _saves(tmp_path, monkeypatch, mp, 'RosterCustom0')
+    sent = Sent(monkeypatch)
+    plain = sent.send
+
+    def old_server(base, body, **k):
+        if 'attach' in json.loads(gzip.decompress(body)):
+            raise CR.Unreachable('Could not reach the Overtime server. Check your internet, then try again.')
+        return plain(base, body)
+    monkeypatch.setattr(CR, 'send', old_server)
+    _game(mp, monkeypatch, tmp_path, mounts + CRASH_LOG, reports=True)
+    meta = sent.bodies[0]['meta']
+    assert len(sent.bodies) == 1 and 'attach' not in sent.bodies[0]
+    assert meta['saves_left_out'] == 'connection closed while sending them'
+    assert meta['save_RosterCustom0'].endswith(', left out (connection closed while sending them)')
+    assert mp.report['note'] == 'Report sent (id rid1).' and CR.load_sent(mp.saves_sent) == {}
+
+
+def test_an_unreachable_server_is_tried_once_for_a_report_without_saves(mp, tmp_path, monkeypatch):
+    calls = []
+
+    def down(base, body, **k):
+        calls.append(body)
+        raise CR.Unreachable('Could not reach the Overtime server. Check your internet, then try again.')
+    Sent(monkeypatch)
+    monkeypatch.setattr(CR, 'send', down)
+    _game(mp, monkeypatch, tmp_path, CRASH_LOG, reports=True)
+    assert len(calls) == 1 and 'Could not reach' in MC.gamelogs.entries()[0]['error']
+
+
+def test_a_crash_before_the_player_was_told_about_saves_sends_no_saves(mp, tmp_path, monkeypatch):
+    mounts = _saves(tmp_path, monkeypatch, mp, 'RosterCustom0')
+    sent = Sent(monkeypatch)
+    mp.saves_told = False
+    _game(mp, monkeypatch, tmp_path, mounts + CRASH_LOG, reports=True)
+    assert 'attach' not in sent.bodies[0] and not any(k.startswith('save_') for k in sent.bodies[0]['meta'])
+    assert mp.set_reports(True) == {'ok': True} and mp.saves_told is True     # the switch's text names them
+
+
+def test_a_proxy_error_on_a_report_with_saves_sends_it_again_without_them(mp, tmp_path, monkeypatch):
+    mounts = _saves(tmp_path, monkeypatch, mp, 'RosterCustom0')
+    sent = Sent(monkeypatch)
+    plain = sent.send
+
+    def proxied(base, body, **k):
+        if 'attach' in json.loads(gzip.decompress(body)):
+            raise CR.ServerError('The server did not take the report (error 502).', 502)
+        return plain(base, body)
+    monkeypatch.setattr(CR, 'send', proxied)
+    _game(mp, monkeypatch, tmp_path, mounts + CRASH_LOG, reports=True)
+    assert 'attach' not in sent.bodies[0] and sent.bodies[0]['meta']['saves_left_out'] == 'server error 502'
+
+
+def test_the_live_view_asks_the_rail_for_the_clubs_colours_and_never_fails():
+    import types
+    ctl = MC.MultiplayerCtl.__new__(MC.MultiplayerCtl)
+    ctl.ctl = types.SimpleNamespace(parts={'rail': types.SimpleNamespace(club_colours=lambda: {'PIT': ['#EBB31F']})})
+    assert MC.MultiplayerCtl.CALLS['mp_club_colours'] == 'club_colours'
+    assert ctl.club_colours() == {'ok': True, 'colours': {'PIT': ['#EBB31F']}}
+    ctl.ctl = types.SimpleNamespace(parts={})
+    assert ctl.club_colours() == {'ok': True, 'colours': {}}
+    ctl.ctl = types.SimpleNamespace(parts={'rail': types.SimpleNamespace(club_colours=lambda: {}['x'])})
+    assert ctl.club_colours() == {'ok': True, 'colours': {}}
+
+
+def test_a_live_row_wears_its_clubs_colours_badges_and_the_pause_screens_stats():
+    """U8 (owner 2026-12-13: "dots per team colors", "club icons on the live rinks", "all these stats"): the clubs'
+    dots stay apart (a clash takes a second colour, else the Home and Away ones, the badges kept), the badges sit at the
+    end each goalie defends, and the stats come in the pause screen's order, each only when the game gave it."""
+    import pathlib
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('no node here to run the page functions')
+    page = (pathlib.Path(MC.__file__).parents[1] / 'web' / 'js' / 'tabs' / 'liverink.js').read_text(encoding='utf-8')
+    a, b = page.index('// --- U8: the clubs'), page.index('// --- the drawing')
+    start = page.index('export function placeBadges')
+    badges = page[page.index('const BADGE_X'):page.index('\n}\n', start) + 3]
+    colours = {'TBL': ['#004E9F', '#231F20', '#000000'], 'PIT': ['#EBB31F', '#080611', '#000000'],
+               'CHI': ['#D0122A', '#231F20', '#000000'], 'DET': ['#D0122A', '#E6E6E6', '#000000'],
+               'NJD': ['#D0122A', '#231F20', '#000000'], 'OTT': ['#D0122A', '#231F20', '#000000'],
+               'AAA': ['#D0122A', '#D0122A'], 'BBB': ['#D0122A']}
+    script = (page[a:b] + badges).replace('export ', '') + '\n' + '''
+const C = %s;
+const el = (attrs) => ({ a: { ...attrs }, getAttribute(k) { return this.a[k] ?? null; }, setAttribute(k, v) { this.a[k] = String(v); } });
+const dom = { badges: [el({}), el({})], home: [el({ visibility: 'visible', cx: '12.3' })], away: [el({ visibility: 'hidden' })], homeLeft: null };
+const ends = [];
+const put = (h, a) => { dom.home[0].a = h; dom.away[0].a = a; placeBadges(dom); ends.push([dom.badges[0].a.transform, dom.badges[1].a.transform, dom.badges[0].a.visibility]); };
+const at = (cx) => ({ visibility: 'visible', cx: String(cx) }), gone = { visibility: 'hidden' };
+put(at(12.3), gone);              // one goalie only: not placed yet
+put(at(12.3), at(188));           // both in their own end zones: home defends the left
+put(at(100), at(188));            // the home goalie at the bench: stay
+put(gone, at(12));                // a pulled goalie, the other one anywhere: stay
+put(at(188), at(12));             // the next period: the ends changed
+put(gone, gone);                  // a reset: stay
+const fresh = { badges: [el({}), el({})], home: [el({ visibility: 'hidden' })], away: [el({ visibility: 'hidden' })], homeLeft: null };
+placeBadges(fresh);
+console.log(JSON.stringify({
+  look: [['TBL', 'PIT'], ['CHI', 'DET'], ['NJD', 'OTT'], ['AAA', 'BBB'], ['TBL', 'XYZ']].map((t) => clubLook(t, C)),
+  none: clubLook(null, C),
+  full: statCells({ shots: [5, 4], hits: [3, 1], attack: [0, 175], passes: [10, 8], passes_done: [7, 8], faceoffs: [0, 1],
+                    pim: [120, 0], pp_goals: [0, 1], pp_chances: [1, 2] }, ''),
+  some: statCells({ shots: [2, 3], passes: [4, 5], passes_done: [6, 1], hits: [1, -1] }, 'TOR · MTL').map((c) => c.label),
+  ends, fresh: fresh.badges[0].a }));
+''' % json.dumps(colours)
+    out = json.loads(subprocess.run([node, '-e', script], capture_output=True, text=True, check=True,
+                                    encoding='utf-8').stdout)
+    tb_pit, chi_det, njd_ott, same, unknown = out['look']
+    assert tb_pit == {'home': {'dot': '#1171D4', 'code': 'TBL', 'fill': '#004E9F', 'ink': '#FFFFFF'},
+                      'away': {'dot': '#EBB31F', 'code': 'PIT', 'fill': '#EBB31F', 'ink': '#080611'}}
+    assert chi_det['home']['dot'] == '#D3122B' and chi_det['away']['dot'] == '#D9D9D9'     # Detroit's white, lifted
+    assert njd_ott['home']['dot'] == '#D3122B' and njd_ott['away']['dot'] == '#D9D9D9'     # Ottawa's black: white
+    assert same['home']['dot'] is None and same['away']['dot'] is None                      # no way apart: Home/Away
+    assert same['home']['code'] == 'AAA' and same['away']['fill'] == '#D0122A'              # ... badges still on
+    assert unknown is None and out['none'] is None
+    assert [(c['label'], c['me'], c['them']) for c in out['full']] == [
+        ('Total shots', '5', '4'), ('Hits', '3', '1'), ('Time on attack', '00:00', '02:55'), ('Passing', '70%', '100%'),
+        ('Faceoffs won', '0', '1'), ('Penalty minutes', '02:00', '00:00'), ('Powerplays', '0 | 1', '1 | 2')]
+    assert out['some'] == ['Total shots TOR · MTL']             # a bad pair and more passes made than tried: left out
+    left, right = ['translate(24 42.5)', 'translate(176 42.5)', 'visible'], ['translate(176 42.5)', 'translate(24 42.5)', 'visible']
+    assert out['ends'] == [[None, None, None], left, left, left, right, right]
+    assert out['fresh'] == {}                                    # no goalie seen yet: not placed, still hidden

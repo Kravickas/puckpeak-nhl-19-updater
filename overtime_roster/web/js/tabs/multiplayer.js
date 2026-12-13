@@ -4,10 +4,12 @@
 // never reaches the page. docs/ui/multiplayer.md.
 import { html, cls, useState, useEffect } from '../lib.js';
 import { useSlice } from '../store.js';
-import { call } from '../bridge.js';
+import { call, params } from '../bridge.js';
 import { Button, Card, Modal, Segmented, Select, Tag, TextField, Toggle } from '../ui.js';
 import { OnlineLines } from './setup.js';
 import { onesPlaced } from './ones.js';     // Ones: each player's place after his name (1st, 2nd, 3rd)
+import { LiveView } from './liverink.js';   // the Live view: the live matches' rinks
+import { InlineReplay, LocalReplays, ReplayWindow } from './replay.js';   // replays: in my rows, the window, "On this PC"
 
 export const tip = 'Create a lobby or join one from the list; everyone presses Ready and the game starts by itself.';
 
@@ -170,7 +172,7 @@ function Reports({ r }) {
     <span class="su-fw"><span class="su-fwt">Every log, in one place</span></span>
     <${Button} small onClick=${() => call('logs_open')}>Logs<//>
     <${Option} on=${r.on} title="Send reports by itself"
-      sub="After a crash, or a match that ended early, send the game's log to the Overtime server. On unless you turn it off."
+      sub="After a crash, or a match that ended early, send the game's log and the save files it used to the Overtime server. On unless you turn it off."
       onChange=${(v) => call('mp_set_reports', v)}/>
     ${r.note && html`<span class="mp-note su-row-note">${r.note}</span>`}
     ${r.error && html`<span class="mp-note bad su-row-note" role="alert">${r.error}</span>`}`;
@@ -187,12 +189,26 @@ function Advanced({ setup, reports }) {
   </div>`;
 }
 
-function You({ s, setup, go }) {
+// 1.03 (owner's step 1): column 1 folds to a slim rail (the choice is remembered by the app: mp_set_you_hidden); the
+// rail shows whether anything needs fixing and a press on it opens the column again
+function Rail({ fix }) {
+  const show = () => call('mp_set_you_hidden', false);
+  return html`<div class="mp-rail" role="button" tabIndex="0" aria-expanded="false" title="Show You and pre-flight" onClick=${show}
+      onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(); } }}>
+    <span class="btn ghost small" aria-hidden="true">›</span>
+    <span class="mp-rail-t">You and pre-flight</span>
+    <span class="sp"></span>
+    <span title=${fix ? `${fix} ${fix === 1 ? 'thing' : 'things'} to fix` : 'Ready'}><${Mark} tone=${fix ? 'bad' : 'good'}/></span>
+  </div>`;
+}
+
+function You({ s, setup, go, board }) {
   const lobbyOpen = !!s.lobby;
   const rows = checkRows(s, go);
   const fix = rows.filter((c) => c.tone === 'bad').length;
   const hud = s.you.hud;
-  return html`<${Card} n=${1} title="You and pre-flight" className="mp-card-fill">
+  return html`<${Rail} fix=${fix}/><${Card} n=${1} title="You and pre-flight" className="mp-card-fill"
+      aside=${html`<${Button} small kind="ghost" title="Hide this column" onClick=${() => call('mp_set_you_hidden', true)}>‹ Hide<//>`}>
     <div class="mp-body mp-fill">
       ${!s.you.shadnet?.npid && !s.you.ext && html`<${Name} you=${s.you}/>`}
       <${Identity} you=${s.you}/>
@@ -215,6 +231,16 @@ function You({ s, setup, go }) {
         title="Connection in the corner"
         sub=${hud.available ? 'Ping and packet loss, top right of the game window, while a match runs.' : 'Windows only.'}
         onChange=${(v) => call('mp_set_link', v)}/>`}
+      ${hud && hud.live !== undefined && html`<${Option} on=${hud.live && hud.live_available}
+        disabled=${!hud.live_available} title="Share my online games live"
+        sub=${hud.live_available ? 'Score, period and clock of your online matches, for the Online card.' : 'Windows only.'}
+        onChange=${(v) => call('mp_set_live', v)}/>`}
+      ${hud && hud.record !== undefined && html`<${Option} on=${hud.record && hud.live_available}
+        disabled=${!hud.live_available} title="Record my offline games"
+        sub=${hud.live_available ? 'Keeps each game you play offline (no server) as a replay on this PC.' : 'Windows only.'}
+        onChange=${(v) => call('mp_set_record', v)}/>`}
+      ${board && html`<${Option} on=${!board.hidden} title="Show me on the web board"
+        sub='Off: the public web board shows you as "Hidden player".' onChange=${(v) => call('mp_set_hidden', !v)}/>`}
       <div class="mp-spacer"></div>
       ${setup && setup.online && html`<${Advanced} setup=${setup} reports=${s.reports || {}}/>`}
     </div>
@@ -703,7 +729,7 @@ function Woc({ w }) {
 
 const chelText = (mode) => (mode && mode.startsWith('chel_') ? `CHEL ${CHEL_MODE_NAMES[mode] || ''}`.trim() : '');
 
-function MatchRow({ m }) {
+function MatchRow({ m, onReplay, replayOpen }) {
   const sides = m.team && m.sides && m.mode === 'chel_ones' ? onesPlaced(m.sides) : m.sides;
   const [a, b] = m.team && sides && sides.length === 2 ? sides.map(teamSide)
     : m.team && sides && sides.length > 2 ? [teamSide(sides[0]), restSide(sides.slice(1))] : m.players;
@@ -725,13 +751,15 @@ function MatchRow({ m }) {
       </div>
     </div>
     <span class=${cls('mp-score', m.status !== 'confirmed' && 'tentative', m.live && 'live')}
-      title=${m.live ? 'The game sends its score only at the end' : null}>${m.live ? 'LIVE' : score}</span>
+      title=${m.live ? (m.live_note || 'The game sends its score only at the end') : null}>${m.live ? 'LIVE' : score}</span>
     <div class="mp-match-b">
       <${Side} p=${b}/>
       <div class="mp-match-sub">
         ${m.mine && m.status === 'confirmed' && html`<${Button} small onClick=${() => call('mp_review_open', m.id)}>Review<//>`}
         ${m.entry && !m.live && html`<${Button} small kind=${m.entry.again ? 'ghost' : 'primary'} onClick=${() => call('mp_result_open', m.id)}>
           ${m.entry.again ? 'Change my result' : 'Enter result'}<//>`}
+        ${m.replay && !m.live && onReplay && html`<${Button} small onClick=${() => onReplay(m.id, [a, b].map((x) => (x && (x.name || x.team)) || '?').join(' vs '))}>
+          ${replayOpen ? 'Close replay' : 'Replay'}<//>`}
       </div>
     </div>
     ${m.team && html`<${MatchLines} sides=${m.sides}/>`}
@@ -763,33 +791,31 @@ function PlayerRow({ p }) {
 // ranked players by rank, then those still placing by rating; the rest (an older server) as sent
 const byRating = (a, b) => (a.rank != null ? a.rank : 1e6) - (b.rank != null ? b.rank : 1e6) || (b.rating || 0) - (a.rating || 0);
 
-// 3 Your rating: the number big, then the tier (or the placing games), the last change, the record, a bar to the next
-// tier (or to the rank), the record per game (Versus / Shootout / Threes)
-function RatingCard({ r }) {
+// Your rating (1.03, owner's step 1: the first row of the one Online card; its web-board switch is in column 1): the
+// number, the tier (or the placing games), the last change, the record, a bar to the next tier (or to the rank), the
+// record per game (Versus / Shootout / Threes)
+function RateRow({ r }) {
   const placed = 5 - r.placing;
   const bar = r.ranked ? (r.next ? r.next.progress || 0 : 1) : placed / 5;
   const streak = Math.abs(r.streak) >= 2 ? `${Math.abs(r.streak)} ${r.streak > 0 ? 'wins' : 'losses'} in a row` : '';
   const extra = [...(r.modes || []).map((m) => `${m.name} ${m.record}`), streak].filter(Boolean);
-  return html`<${Card} n=${3} title="Your rating"
-      aside=${html`<${Toggle} on=${!r.hidden} onChange=${(on) => call('mp_set_hidden', !on)}>Show me on the web board<//>`}>
-    <div class="mp-body mp-rating">
+  return html`<div class="mp-rate">
+    <div class="mp-rate-top">
       <div class="mp-rating-n">${r.rating}</div>
-      <div class="mp-rating-side">
-        <div class="mp-rating-top">
-          <${TierIcon} tier=${r.ranked ? r.tier : 'Unranked'} size=${34}/>
-          <${Tag} tone=${r.ranked ? 'good' : 'info'}>${r.ranked ? r.tier : `Placing ${placed}/5`}<//>
-          ${r.change != null && html`<span class=${cls('mp-delta', r.change > 0 && 'plus', r.change < 0 && 'minus')}>${signed(r.change)} last game</span>`}
-          <span class="mp-rating-rec">Record ${r.record}</span>
-        </div>
-        <div class="mp-progress" title=${r.ranked && r.next ? `${r.next.to_go} to ${r.next.name}` : null}>
-          <span style=${{ width: `${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%` }}></span></div>
-        <div class="mp-rating-note">${r.ranked
-          ? `#${r.rank} of ${r.of}${r.next ? ` · ${r.next.to_go} to ${r.next.name} (${r.next.at})` : ''}`
-          : `${r.placing} more rated ${r.placing === 1 ? 'game' : 'games'} to get your rank`}</div>
-        ${extra.length > 0 && html`<div class="mp-rating-note">${extra.join(' · ')}</div>`}
-      </div>
+      <${TierIcon} tier=${r.ranked ? r.tier : 'Unranked'} size=${34}/>
+      <${Tag} tone=${r.ranked ? 'good' : 'info'}>${r.ranked ? r.tier : `Placing ${placed}/5`}<//>
+      ${r.change != null && html`<span class=${cls('mp-delta', r.change > 0 && 'plus', r.change < 0 && 'minus')}>${signed(r.change)} last game</span>`}
+      <span class="mp-rating-rec">Record ${r.record}</span>
     </div>
-  <//>`;
+    <div class="mp-rate-bar">
+      <div class="mp-progress" title=${r.ranked && r.next ? `${r.next.to_go} to ${r.next.name}` : null}>
+        <span style=${{ width: `${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%` }}></span></div>
+      <div class="mp-rating-note">${r.ranked
+        ? `#${r.rank} of ${r.of}${r.next ? ` · ${r.next.to_go} to ${r.next.name} (${r.next.at})` : ''}`
+        : `${r.placing} more rated ${r.placing === 1 ? 'game' : 'games'} to get your rank`}</div>
+    </div>
+    ${extra.length > 0 && html`<div class="mp-rating-note">${extra.join(' · ')}</div>`}
+  </div>`;
 }
 
 // My games (0.90.2, owner: compact, with charts, and a big view in its own window): the record with the form of the last
@@ -900,31 +926,63 @@ function StatLine({ t }) {
 
 // Online (0.90.2, owner: was "History"): Matches (the live ones first), My games, Leaderboard, Ranks. The "Match review
 // ready" strip is gone: a match's Review button is on its row in Matches.
+// a replay window's request: the reply's replay for the match (mp_replay_get: the store's copy, or no replay)
+const onlineReplay = (id, title) => ({ key: 'o' + id, title: 'Replay \u00b7 ' + title, load: () => call('mp_replay_get', id) });
+
+// 1.03 (owner's step 3): my own finished match with a replay plays it inside its row, with that game's box score from
+// My games (joined by match id) under the timeline. Others' matches and team (World of Chel) games keep the window.
+const inlineReplay = (m) => !!(m && m.mine && m.replay && !m.live && !m.team);
+
+function ReplayRow({ m, cells, startOpen }) {
+  const [open, setOpen] = useState(!!startOpen);
+  const me = (m.players || []).find((p) => p.you);
+  return html`<div class=${cls('rp-row', open && 'open')}>
+    <${MatchRow} m=${m} replayOpen=${open} onReplay=${() => setOpen(!open)}/>
+    ${open && html`<${InlineReplay} id=${m.id} cells=${cells} myTeam=${me && me.team}/>`}
+  </div>`;
+}
+
 function History({ h }) {
-  const [view, setView] = useState('matches');
-  const [sort, setSort] = useState('rating');
-  const empty = h.loaded && !h.matches.length;
   const live = h.matches.filter((m) => m.live);
+  // ?view= and ?open=replay are for the pictures (fixture mode): the view shown first, and a replay opened at once.
+  // Live is always the first view (owner 2026-12-12: "make sure the LIVE tab is by default selected so people see
+  // that"); with no game on it says so over an empty rink.
+  const [view, setView] = useState(() => params.get('view') || 'live');
+  const [sort, setSort] = useState('rating');
+  const first = params.get('open') === 'replay' ? h.matches.find((x) => x.replay && !x.live) : null;
+  const [replay, setReplay] = useState(() => (first && !inlineReplay(first)
+    ? onlineReplay(first.id, first.players.map((p) => p.name).join(' vs ')) : null));
+  const cellsOf = (id) => {
+    const g = h.games && h.games.games.find((x) => x.id === id);
+    return g ? g.cells || [] : [];
+  };
   const done = h.matches.filter((m) => !m.live);
+  // Matches lists finished games only; a live game is in Live, once (owner 2026-12-13: "why do we have the same info
+  // twice now")
+  const empty = h.loaded && !done.length;
   const players = sort === 'rating' && h.players.some((p) => p.rating != null) ? [...h.players].sort(byRating) : h.players;
-  return html`<${Card} title="Online" className="mp-card-fill"
+  const openReplay = (id, title) => setReplay(onlineReplay(id, title));
+  return html`<${Card} n=${3} title="Online" className="mp-card-fill"
       aside=${html`<${Button} small kind="ghost" onClick=${() => call('mp_history_refresh')}>Refresh<//>`}>
     <div class="mp-body mp-fill mp-hist">
+      ${h.rating && html`<${RateRow} r=${h.rating}/><div class="mp-hl"></div>`}
       ${h.totals && html`<${StatLine} t=${h.totals}/>`}
       <${Segmented} value=${view} onChange=${setView}
-        options=${[{ value: 'matches', label: live.length ? html`Matches <span class="mp-live-dot" title="A match is live"></span>` : 'Matches' },
+        options=${[{ value: 'live', label: live.length ? html`Live <span class="mp-live-dot" title="A match is live"></span>` : 'Live' },
+          { value: 'matches', label: 'Matches' },
           ...(h.games ? [{ value: 'games', label: 'My games' }] : []),
           { value: 'players', label: 'Leaderboard' }, ...(h.ladder.length ? [{ value: 'ranks', label: 'Ranks' }] : [])]}/>
       ${h.error && html`<div class="mp-note warn" role="alert">${h.error}</div>`}
       <div class="mp-hist-scroll">
         ${!h.loaded && !h.error && html`<div class="mp-empty">Loading...</div>`}
-        ${view === 'matches' && empty && html`<div class="mp-empty">No matches yet. Every game two players start from a lobby shows up here;
-          after it, both enter the result and it counts.</div>`}
+        ${view === 'matches' && empty && html`<div class="mp-empty">No finished matches yet. Every game two players start from a lobby shows up
+          here when it ends; both enter the result and it counts. A game being played is in Live.</div>`}
+        ${view === 'live' && html`<${LiveView} live=${live}/>
+          <${LocalReplays} onOpen=${setReplay}/>`}
         ${view === 'games' && h.games && html`<${MyGames} g=${h.games}/>`}
-        ${view === 'matches' && live.length > 0 && html`<div class="caps mp-sub mp-live-head">Live now</div>
-          <div class="mp-matches">${live.map((m) => html`<${MatchRow} key=${m.id} m=${m}/>`)}</div>
-          ${done.length > 0 && html`<div class="caps mp-sub">Played</div>`}`}
-        ${view === 'matches' && done.length > 0 && html`<div class="mp-matches">${done.map((m) => html`<${MatchRow} key=${m.id} m=${m}/>`)}</div>`}
+        ${view === 'matches' && done.length > 0 && html`<div class="mp-matches">${done.map((m) => (inlineReplay(m)
+          ? html`<${ReplayRow} key=${m.id} m=${m} cells=${cellsOf(m.id)} startOpen=${first && first.id === m.id}/>`
+          : html`<${MatchRow} key=${m.id} m=${m} onReplay=${openReplay}/>`))}</div>`}
         ${view === 'players' && h.players.some((p) => p.rating != null) && html`<${Segmented} value=${sort} onChange=${setSort}
           options=${[{ value: 'rating', label: 'By rating' }, { value: 'wins', label: 'By wins' }]}/>`}
         ${view === 'players' && html`${h.players.length
@@ -939,6 +997,7 @@ function History({ h }) {
             <${TierIcon} tier=${t.name} size=${30}/><b>${t.name}</b><span class="mp-note">${t.min ? t.min + '+' : 'under 1000'}</span><span class="mp-note mp-ladder-b">${t.blurb}</span></div>`)}</div>`}
       </div>
     </div>
+    ${replay && html`<${ReplayWindow} key=${replay.key} title=${replay.title} load=${replay.load} onClose=${() => setReplay(null)}/>`}
   </${Card}>`;
 }
 
@@ -961,12 +1020,20 @@ function Privacy() {
         send from the Logs window: the game's log (the first 3,000 lines and the last 20,000, with your folder path, user and
         computer names, Online ID, IP and e-mail addresses taken out), the app and emulator versions, the emulator's file
         hash, your CPU and its maker, the Cross-CPU check, the game's online version, your ShadNet account number, the
-        match id and how the game was started, on Linux and macOS what the emulator printed (scrubbed the same way), and
-        from the Logs window only the files you tick (scrubbed the same way). On Linux and macOS also once after the first
+        match id and how the game was started, on Linux and macOS what the emulator printed (scrubbed the same way), the
+        save files the game used as the game saved them (roster, career and profile, with the names of any players you
+        created; one already sent in the last two weeks is named, not sent again), and from the Logs window only the
+        files you tick (scrubbed the same way; the save files go only when their row is ticked). On Linux and macOS also once after the first
         game on a new emulator build: the log's first and last 1,500 lines and what the emulator printed, scrubbed.
         Never a password. Kept for 30 days at most.</li>
       <li>A CPU check result, only when you send it: what your CPU's two estimate instructions return, its name and maker,
         and the app and emulator details a report holds (no game log, no account number). Kept for 30 days at most.</li>
+      ${/* 1.03 line on the live rink and replays (owner 2026-12-11: "privacy wording is ok") */ ''}
+      <li>With "Share my online games live" on, during an online match the app sends the score, period, clock, shots and
+        where the puck and the skaters are on the ice, about once a second, with the match's number (no names, no account
+        number). Anyone in the app can watch the match live and replay it from the history afterwards. Recordings are kept
+        until the replay store fills up, then the oldest go first. Games you play offline are recorded only on this PC
+        ("Record my offline games") and never sent.</li>
     </ul>
   </details>`;
 }
@@ -1056,8 +1123,8 @@ export default function Multiplayer({ go }) {
   const setup = useSlice('setup');       // the Advanced row (server address, firewall) and the firewall check are Setup's
   if (!s) return null;
   const h = s.history && s.history.supported ? s.history : null;
-  return html`<div class=${cls('mp', !h && 'no-side')}>
-    <div class="mp-col mp-col-you"><${You} s=${s} setup=${setup} go=${go}/></div>
+  return html`<div class=${cls('mp', !h && 'no-side', s.you.hidden && 'you-hidden')}>
+    <div class="mp-col mp-col-you"><${You} s=${s} setup=${setup} go=${go} board=${h && h.rating}/></div>
     <div class="mp-col mp-col-lobby">
       ${s.lobby
         ? html`<${Lobby} s=${s}/>`
@@ -1072,7 +1139,6 @@ export default function Multiplayer({ go }) {
       ${s.game && html`<${Game} game=${s.game}/>`}
     </div>
     ${h && html`<div class="mp-col mp-col-side">
-      ${h.rating && html`<${RatingCard} r=${h.rating}/>`}
       <${History} h=${h}/>
     </div>`}
   </div>`;

@@ -7,12 +7,15 @@ What it lists, each file only when it is there:
 - on Linux and macOS, what shadPS4 printed in the last game (launch.output_path: loader, Vulkan, driver messages);
 - the app's own logs: app.log (the Details log), error.log, start.log, startup.txt, selftest.txt;
 - NHL 19's settings (the emulator's custom_configs/CUSA11126.json) and the Patch state (overtime-patch.json);
-- system.txt, made here: app version, emulator, OS, CPU, GPU, RAM, the report meta.
-Never users.json, saves or anything else of the emulator's user folder.
+- system.txt, made here: app version, emulator, OS, CPU, GPU, RAM, the report meta;
+- 1.03: NHL 19's save files the newest game used (crashreport.pick_saves of its mounts: DATA and INDEX of the career,
+  roster and profile folders), ticked, sent to Overtime only (the report's attachment, crashreport.pack_saves), never
+  in the zip, which may go to a public Discord channel.
+Never users.json or anything else of the emulator's user folder.
 
-Send to Overtime sends the picked files as one report (crashreport.build: scrubbed, the newest picked game log as the
-report's log, the rest as `files`, dropped last-first when too big) and shows its id. Save as one zip writes the same
-scrubbed files to Downloads. Both run in the background.
+Send to Overtime sends the picked files as one report (crashreport.build_report: scrubbed, the newest picked game log
+as the report's log, the rest as `files`, dropped last-first when too big, the saves after them) and shows its id. Save
+as one zip writes the same scrubbed files, without the saves, to Downloads. Both run in the background.
 """
 import datetime
 import json
@@ -95,6 +98,7 @@ class LogsCtl(Part):
         self.job = {'busy': '', 'note': '', 'error': '', 'rid': '', 'zip': ''}
         self.threads = True             # seam for tests: run the work inline
         self.downloads = None           # seam for tests: where the zip goes (None: the user's Downloads)
+        self.mounts_seen = (None, [])   # (log path, mtime, size), its save mounts (_now_mounts)
 
     # --- what the page reads ----------------------------------------------------------------------------------------
     def view(self):
@@ -199,7 +203,48 @@ class LogsCtl(Part):
         game_dir = getattr(self.ctl, 'game_dir', None)
         if game_dir:
             add('patch', 'Patch state', 'game', overlay.STATE_NAME, path=overlay.state_path(game_dir))
+        saves = self._saves_row(emu, now if any(f['id'] == 'now' for f in out) else None, games)
+        if saves:
+            out.append(saves)
         return out
+
+    def _saves_row(self, emu, now, games):
+        """The row of NHL 19's save files of the newest listed game (shadPS4's log now, else the newest kept one: its
+        index keeps the mounts of the whole log), or None when that game used none that are there."""
+        if now:
+            names = CR.pick_saves(self._now_mounts(now))
+        else:
+            e = games[0] if games else {}
+            names = CR.pick_saves(e.get('mounts') or e.get('saves') or '')
+        folder = careercheck.saves_for(emu) if names else None
+        if not folder:
+            return None
+        size, there = 0, []
+        for name in names:
+            try:
+                size += sum(os.path.getsize(os.path.join(folder, name, leaf)) for leaf in CR.SAVE_FILES
+                            if os.path.isfile(os.path.join(folder, name, leaf)))
+                if os.path.isfile(os.path.join(folder, name, 'DATA')):
+                    there.append(name)
+            except OSError:
+                continue
+        if not there:
+            return None
+        return {'id': 'saves', 'label': 'Save files of the newest game: ' + ', '.join(there), 'group': 'saves',
+                'name': CR.SAVES_NAME, 'path': None, 'make': None, 'size': size, 'when': '', 'pick': True,
+                'clean': None, 'saves': there}
+
+    def _now_mounts(self, path):
+        """CR.mounts of shadPS4's log now, read once per size and time (the window's view runs often)."""
+        try:
+            st = os.stat(path)
+            key = (path, st.st_mtime_ns, st.st_size)
+            if self.mounts_seen[0] != key:
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    self.mounts_seen = (key, CR.mounts(f.read()))
+            return self.mounts_seen[1]
+        except OSError:
+            return []
 
     @staticmethod
     def _same(path, src):
@@ -249,9 +294,11 @@ class LogsCtl(Part):
         return [f for f in self._files() if f['id'] in want]
 
     def _texts(self, chosen):
-        """[(file, text)] of the chosen files that can be read (in the job)."""
+        """[(file, text)] of the chosen files that can be read (in the job); the saves row is not a text."""
         out = []
         for f in chosen:
+            if f['id'] == 'saves':
+                continue
             text = self._read(f)
             if text is not None:
                 out.append((f, text))
@@ -326,7 +373,8 @@ class LogsCtl(Part):
             return self._refuse('Pick the files to send.')
         if not chosen:
             return self._refuse('None of the picked files is there any more.')
-        if len(chosen) - any(self._game_of(f) for f in chosen) > CR.FILES_MAX:    # never dropped without a word
+        texts = [f for f in chosen if f['id'] != 'saves']
+        if len(texts) - any(self._game_of(f) for f in texts) > CR.FILES_MAX:    # never dropped without a word
             return self._refuse(f'One report takes at most {CR.FILES_MAX + 1} files. Untick some, or save them as '
                                 f'one zip.')
         mp = self._mp()
@@ -354,7 +402,8 @@ class LogsCtl(Part):
         try:
             emu = self._emu()
             picked = self._texts(chosen)
-            if not picked:
+            saves = next((f['saves'] for f in chosen if f['id'] == 'saves'), None)
+            if not picked and not saves:
                 self._done(error='None of the picked files could be read.')
                 return
             game = next(((f, t) for f, t in picked if self._game_of(f)), None)      # the newest picked game log
@@ -366,7 +415,7 @@ class LogsCtl(Part):
                 files[self._unique(files, f['name'])] = text
             more = {'start': 'logs', 'picked_files': len(picked)}     # build adds files_left_out if any go
             rid = mp._send_report('manual', log, emu, getattr(self.ctl, 'game_dir', None), mp.ext()[0],
-                                  mp._known_match(), more, files, extra=self._secrets(emu))
+                                  mp._known_match(), more, files, extra=self._secrets(emu), saves=saves)
         except CR.ReportError as err:
             self._done(error=str(err))
             return

@@ -259,6 +259,7 @@ class SetupController(Part):
         self.verify_result = None
         self.play = None  # {'state', 'pid', 'log'} while / after Play
         self.pkg_update = None  # the last game PKG's own update step: {'game', 'file', 'note'} for the card (this session)
+        self.paired = None      # an update folder or a whole 1.60 Find game paired with the pick: the Help bar says it once
         self._launching = False  # a Play click is starting the emulator (a second click must not start another)
         self.checking = False   # a look (_scan) runs
         self._looks = 0         # the newest look's number (an older one that ends later is dropped)
@@ -720,6 +721,12 @@ class SetupController(Part):
 
     def _outcome(self):
         """The Help bar's line after a look: the first thing still wrong in its tone, else what to do next."""
+        text, tone = self._outcome_line()
+        with self.ctl.lock:
+            lead, self.paired = self.paired, None      # said once, before the rest
+        return (f'{lead} {text}', tone) if lead else (text, tone)
+
+    def _outcome_line(self):
         f = self.found or {}
         if not self.known_emulator():
             return 'Press Find game and pick NHL 19 (its eboot.bin or PKG). No shadPS4 needed.', 'info'
@@ -747,6 +754,7 @@ class SetupController(Part):
         if game and self._wait():       # the game folder follows: not under a job that reads it
             return None
         if game:
+            game = self._paired(game)
             # NHL 19 itself: the game folder is that one, and shadPS4 is the one the player runs (QtLauncher's
             # selected version, else the newest found where the emulator keeps its games)
             self.ctl.set_game_dir(game)
@@ -774,6 +782,53 @@ class SetupController(Part):
             self.ctl.host.log(f'shadPS4: {path}')
         self._scan(announce=True, picked=True)
         return {'ok': True}
+
+    def _paired(self, game):
+        """The game folder to use for a pick (Find game, Folders): `game`, or after gamesetup.pairing the whole 1.60
+        beside it (the NHL 19 PC port's `<game>-merged`) or its base with the update folder moved beside it
+        (`<base>-patch`). A player 2026-12-12: the port takes the update as a folder, Overtime asked for a PKG. What
+        happened is logged and said once with the look's outcome (self.paired); a move that fails is said instead."""
+        c = self.ctl
+        try:
+            plan = gamesetup.pairing(game, c.game_dir)
+        except OSError as err:
+            c.host.log(f'Update folder not looked for beside {game}: {err}')
+            return game
+        if not plan:
+            return game
+        needed = gamesetup.APP_VER.lstrip('0')
+        if plan[0] == 'keep':
+            # the update alone, no single game for it: a game already in use stays; with none, the update folder is
+            # kept for now and the next game picked pairs with it (pairing looks at the game in use)
+            stay = c.game_dir if c.game_dir and not gamesetup.update_folder(gamefiles.roots(c.game_dir)[0]) else ''
+            c.host.log(f'Update folder picked, no game paired: {game} ({plan[1]}); game {stay or game}.')
+            note = f'{game} holds the update {needed} alone, and {plan[1]}. '
+            note += (f'NHL 19 stays on {stay}. To pair them, press Find game and pick eboot.bin in the game\'s own '
+                     'folder.' if stay else 'Press Find game again and pick eboot.bin in the game\'s own folder: the '
+                     'update then moves beside it.')
+            with c.lock:
+                self.paired = note
+            return stay or game
+        if plan[0] == 'use':
+            c.host.log(f'NHL 19 {needed} beside the picked game: {plan[1]} (picked {game}).')
+            note = f'NHL 19 {needed} is in {plan[1]}, beside the folder you picked: Overtime uses that one.'
+            use = plan[1]
+        else:
+            _, update, base = plan
+            try:
+                moved = gamesetup.pair_update(update, base)
+            except gamesetup.SetupError as err:
+                c.host.log(f'Update folder not paired: {err}')
+                note = str(err)
+                use = game
+            else:
+                c.host.log(f'Update folder paired: {update} -> {moved} (game {base}).')
+                note = (f'Update {needed} from {update} is now in {moved}, beside the game, where shadPS4 looks for '
+                        'it.')
+                use = base
+        with c.lock:
+            self.paired = note
+        return use
 
     def setup_set_game(self, path):
         if self._wait():
@@ -1011,7 +1066,8 @@ class SetupController(Part):
             return {'can': False, 'text': f'Getting {self.boost_getting or self._build_label()} {round(part * 100)}%',
                     'why': 'Downloading the shadPS4 build.', 'progress': part}
         if running:
-            return {'can': False, 'text': 'NHL 19 is running', 'why': 'NHL 19 is running.', 'progress': None}
+            return {'can': False, 'text': 'NHL 19 is running', 'why': 'NHL 19 is running.', 'progress': None,
+                    'running': True}       # 1.03 look: the page stills its moving background while the game runs
         if not game_ok:
             problem = ((self.found or {}).get('game') or {}).get('problem')
             why = f'NHL 19 cannot start: {problem}.' if problem else 'Find NHL 19 first: press Find game in Setup.'
@@ -1289,6 +1345,8 @@ class SetupController(Part):
             return {'error': why}
         if key == 'cache':
             return self._cache_move(use)
+        if key == 'game':
+            use = self._paired(use)
         with self.ctl.lock:
             self.custom[key] = use if key == 'data' else True
             if key == 'data':
@@ -1328,7 +1386,16 @@ class SetupController(Part):
             ok = {'emulator': bool(path), 'game': bool(((self.found or {}).get('game') or {}).get('ok')),
                   'data': gamesetup.is_data_dir(path), 'saves': os.path.isdir(path),
                   'cache': not self.custom.get('cache') or os.path.isdir(path)}[key]
-            rows.append({'key': key, 'label': label, 'path': path, 'custom': bool(self.custom.get(key)), 'ok': ok})
+            row = {'key': key, 'label': label, 'path': path, 'custom': bool(self.custom.get(key)), 'ok': ok}
+            game = (self.found or {}).get('game') or {}
+            if key == 'game' and not ok and path and game.get('problem'):
+                # a folder that is there but has a problem is not "not found" (a found game still on 1.00: audit
+                # 2026-12-07); the tag names the problem, its tooltip says it in full
+                nhl = game.get('title_id') in gamesetup.TITLE_IDS
+                row['tag'] = ('needs update' if nhl and game.get('app_ver') not in (None, gamesetup.APP_VER)
+                              else 'not NHL 19' if game.get('title_id') and not nhl else 'not usable')
+                row['why'] = game['problem']
+            rows.append(row)
         return rows
 
     def _check_cache(self, path):
@@ -2852,7 +2919,8 @@ class SetupController(Part):
         if game.get('title_id') in gamesetup.TITLE_IDS and game.get('app_ver') != gamesetup.APP_VER:
             return tile('game', f'Version {version}', 'bad',
                         f"NHL 19 is version {version}. {done['note']}" if done else
-                        f'NHL 19 is version {version}. Install update {needed}: pick its PKG with Find game.')
+                        f'NHL 19 is version {version}. Install update {needed}: press Find game and pick its PKG, or '
+                        f'eboot.bin in the extracted update {needed} folder.')
         if game.get('title_id') in gamesetup.TITLE_IDS:
             return tile('game', 'Not complete', 'bad',
                         'NHL 19 is not complete. Install it again from its PKG with Find game.')

@@ -32,6 +32,7 @@ const emuNames = () => (where.os === 'windows' ? 'shadPS4QtLauncher.exe or shadP
 // --- 1 Where is NHL 19? ---------------------------------------------------------------------------------------------------
 const whereInfo = () => [
   { head: 'What to pick', items: ['Press Find game and pick NHL 19\'s eboot.bin, or its PKG files to install the game.',
+    'Update 1.60 already extracted to a folder? Pick eboot.bin in that folder: it moves beside the game (as <game>-patch), where shadPS4 looks for it.',
     'Nothing else to install: Overtime gets the renderer chosen under Boost performance by itself.',
     `Using your own renderer (shadPS4)? Folders, Renderer, Change... picks ${emuNames()}.`,
     'The program finds and handles the rest by itself: the renderer and your roster saves.'] },
@@ -93,9 +94,10 @@ function Folders({ folders, checks, checking, busy }) {
   folders = folders || [];
   checks = checks || [];
   const mine = folders.filter((f) => f.custom).length;
-  const missing = folders.filter((f) => !f.ok).length;
+  const missing = folders.filter((f) => !f.ok && !f.tag).length;
+  const flagged = folders.find((f) => !f.ok && f.tag);
   const off = checks.find((c) => c.tone === 'bad') || checks.find((c) => c.tone === 'caution');
-  const sum = [off && `${off.label}: ${off.value}`, mine && `${mine} set by you`, missing && `${missing} not found`]
+  const sum = [off && `${off.label}: ${off.value}`, mine && `${mine} set by you`, missing && `${missing} not found`, flagged && `${flagged.label}: ${flagged.tag}`]
     .filter(Boolean).join(', ') || (checking ? 'checking...' : 'all found');
   return html`<details class="su-folders">
     <summary>Folders <span class=${cls('su-fsum', off && off.tone)}>${sum}</span></summary>
@@ -110,7 +112,7 @@ function Folders({ folders, checks, checking, busy }) {
       <span class="su-fl">${f.label}</span>
       <${PathText} path=${f.path} unset="Not found"/>
       <${Tag} tone=${f.custom ? 'info' : (f.ok ? '' : 'bad')}
-        title=${f.custom ? 'You set this one. Checks never change it.' : 'Found by the program'}>${f.custom ? 'yours' : (f.ok ? 'found' : 'not found')}<//>
+        title=${f.why || (f.custom ? 'You set this one. Checks never change it.' : 'Found by the program')}>${f.tag || (f.custom ? 'yours' : (f.ok ? 'found' : 'not found'))}<//>
       <${Button} small disabled=${busy} onClick=${() => changeFolder(f)}
         title=${f.key === 'emulator' ? `Pick ${emuNames()}`
           : (f.key === 'cache' ? 'Pick a folder: the downloads and cache move there' : 'Pick this folder yourself')}>Change...<//>

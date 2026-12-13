@@ -152,7 +152,7 @@ function App() {
   const nosave = info && info.nosave;
 
   return html`<div id="app" class=${cls('app', short && 'compact', params.has('still') && 'still')}>
-    <${Backdrop}/>
+    <${Backdrop} running=${!!(app && app.play && app.play.running)}/>
     <${Header} meta=${meta} play=${app && app.play}/>
     <${TabBar} tabs=${TABS} tab=${tab} onTab=${pickTab}/>
     <${SupportStrip}/>

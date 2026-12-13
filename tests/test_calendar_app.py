@@ -506,3 +506,17 @@ def test_leaving_the_tab_closes_the_pop_up(ctl, monkeypatch):
     cal.pick_day('2026-10-06')
     cal.roster_changed()
     assert cal.view()['day'] is None
+
+
+@pytest.mark.game
+def test_the_live_rinks_get_the_open_rosters_club_colours_through_the_real_call(app):
+    """U8: the page's mp_club_colours call, through the real controller's call table, on the game's own roster: every
+    club by its app code, #RRGGBB colours (the live rink's dots and badges)."""
+    import re
+    c, host = app
+    got = c.calls['mp_club_colours']()
+    assert got['ok'] is True
+    colours = got['colours']
+    assert len(colours) >= 32 and {'TBL', 'PIT', 'UTA', 'ARI', 'SEA', 'VGK'} <= set(colours)
+    assert all(len(v) == 3 and all(re.fullmatch(r'#[0-9A-F]{6}', x) for x in v) for v in colours.values())
+    assert colours['TBL'][:2] == ['#004E9F', '#231F20'] and colours['PIT'][:2] == ['#EBB31F', '#080611']

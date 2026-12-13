@@ -370,18 +370,20 @@ def base_title(base):
 
 
 def two_regions(game, update):
-    """Why a game of one region with the update of the other does not play (1.02 B1: a tester's "When i click play
-    NHL19 it goes black and in some seconds turn off", a European game with the North American update): the two
-    releases' archives differ, so the game misses its own files. '' when they match or either is unknown."""
+    """A game of one region with the update of the other, in words, or '' when they match or either is unknown.
+    Patched, such a pair plays (a tester's European game with the North American update, on 1.01). Unpatched, it went
+    black at boot (1.02 B1, PC5: "When i click play NHL19 it goes black and in some seconds turn off"), so Play asks
+    for the patch first (patch_ctl.play, 1.03 R1)."""
     if game not in TITLE_IDS or update not in TITLE_IDS or game == update:
         return ''
-    return (f"the game is the {REGIONS[game]} NHL 19 ({game}) and its update the {REGIONS[update]} one ({update}): "
-            "the two releases' files differ, so NHL 19 goes black at start")
+    return f"the game is the {REGIONS[game]} NHL 19 ({game}) and its update the {REGIONS[update]} one ({update})"
 
 
 def _update_only(base):
-    """True when the game's archives (base and update folder together) are all `patch_*.big`: the update without
-    the base game. The art and the database then have nowhere to go (a tester's "art layer: ... its archive is unknown")."""
+    """True when the game's archives (base and update folder together) are `patch_*.big` and `boot.big` only: the
+    update without the base game. The art and the database then have nowhere to go (a tester's "art layer: ... its
+    archive is unknown"). The 1.60 update carries a boot.big of its own (read 2026-12-12), so that one is no sign of
+    the base."""
     names = []
     for root in gamefiles.roots(base):
         try:
@@ -389,7 +391,140 @@ def _update_only(base):
                 if root else []
         except OSError:
             continue
-    return bool(names) and all(n.startswith('patch_') for n in names)
+    return any(n.startswith('patch_') for n in names) and all(n.startswith('patch_') or n == 'boot.big' for n in names)
+
+
+# ---- an update folder of any name (a player 2026-12-12, after the NHL 19 PC port: "it allows to select the patch as
+# a folder with the boot file in it, and it recognizes the patch") ----------------------------------------------------
+def _sfo_values(folder):
+    try:
+        return {e.key: e.value for e in sfo.parse(_read(os.path.join(folder, 'sce_sys', 'param.sfo')))}
+    except (OSError, sfo.SfoError):
+        return {}
+
+
+def _alone(folder):
+    """True when no `-UPDATE` / `-patch` name pairs `folder` with another folder."""
+    return gamefiles.roots(folder) == (os.path.normpath(os.path.abspath(folder)), None)
+
+
+def _title_of(folder, want_160):
+    """The title id when `folder`, paired with nothing by name and holding eboot.bin, is NHL 19 at 1.60 (`want_160`)
+    or below it; else None."""
+    if not folder or not os.path.isfile(os.path.join(folder, 'eboot.bin')) or not _alone(folder):
+        return None
+    values = _sfo_values(folder)
+    if values.get('TITLE_ID') not in TITLE_IDS or (values.get('APP_VER') == APP_VER) != want_160:
+        return None
+    return values['TITLE_ID']
+
+
+def update_folder(folder):
+    """The title id when `folder` holds NHL 19's update 1.60 alone (eboot.bin, param.sfo version 1.60, the update's
+    archives only), whatever its name; else None."""
+    title = _title_of(folder, True)
+    return title if title and _update_only(folder) else None
+
+
+def _below_160(folder):
+    """The title id when `folder` is the NHL 19 game below 1.60 with no update beside it by name; else None."""
+    title = _title_of(folder, False)
+    return title if title and not _update_only(folder) else None
+
+
+def _whole_160(folder):
+    """The title id when `folder` is a whole NHL 19 1.60 (game and update in one folder, the NHL 19 PC port's
+    `<game>-merged`) paired with nothing by name; else None."""
+    title = _title_of(folder, True)
+    return title if title and not _update_only(folder) else None
+
+
+def _siblings(folder):
+    folder = os.path.normpath(os.path.abspath(folder))
+    return [os.path.normpath(e.path) for e in _scandirs(os.path.dirname(folder))
+            if os.path.normcase(os.path.normpath(e.path)) != os.path.normcase(folder)]
+
+
+def _choose(current, siblings, kind, title):
+    """The folder of `kind` (update_folder / _below_160) to pair with: the game in use (`current`) or the one sibling,
+    of `title` first, then of the other region (1.03 R1 lets a mixed pair in: Play asks for the patch first). None
+    when there is none, or more than one of the first kind found."""
+    found = [(s, kind(s)) for s in siblings]
+    now = kind(current) if current else None
+    for same in (True, False):
+        def fits(t):
+            return t == title if same else bool(t)
+        if fits(now):
+            return current
+        hits = [s for s, t in found if fits(t)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def pairing(picked, current=''):
+    """What Find game does with an NHL 19 folder that is not 1.60 by itself. Only the picked folder's own siblings
+    and the game in use (`current`) are looked at.
+    ('use', folder): `picked` is the game below 1.60 and a whole 1.60 of its title sits beside it (the NHL 19 PC port
+        makes `<game>-merged`, hard links of the game and its update): that folder is the game, nothing moves;
+    ('pair', update, base): an update 1.60 folder of any name and the game below 1.60 it goes with, either one picked
+        (the other one beside it, or in use): pair_update moves the update to `<base>-patch`;
+    ('keep', why): `picked` is an update 1.60 alone and no single game goes with it (`why`, in words);
+    None: nothing to do (already 1.60, not NHL 19, or nothing found for a game below 1.60)."""
+    picked = os.path.normpath(os.path.abspath(picked))
+    current = os.path.normpath(os.path.abspath(gamefiles.roots(current)[0])) if current else ''
+    if current == picked:
+        current = ''
+    title = _below_160(picked)
+    if title:
+        siblings = _siblings(picked)
+        whole = [s for s in siblings if _whole_160(s) == title]
+        merged = [s for s in whole if os.path.basename(s).lower() == os.path.basename(picked).lower() + '-merged']
+        if merged or len(whole) == 1:
+            return 'use', (merged or whole)[0]
+        update = _choose(current, siblings, update_folder, title)
+        return ('pair', update, picked) if update else None
+    title = update_folder(picked)
+    if not title:
+        return None
+    siblings = _siblings(picked)
+    base = _choose(current, siblings, _below_160, title)
+    if base:
+        return 'pair', picked, base
+    games = [os.path.basename(s) for s in siblings if _below_160(s)]
+    if games:
+        return 'keep', (f"{len(games)} NHL 19 games are beside it ({', '.join(games)}), so which one it goes with "
+                        'is not clear')
+    return 'keep', f'no NHL 19 game below {APP_VER.lstrip("0")} is beside it'
+
+
+def _same_drive(a, b):
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return True             # the move itself tells
+
+
+def pair_update(update, base, running=None):
+    """Move the update folder to `<base>-patch`, where shadPS4 mounts it over the game (its fs.cpp takes `-UPDATE`,
+    then `-patch`): the layout a PKG install makes. Nothing is overwritten. Returns the new folder; SetupError in
+    words (the game running, a name taken, another drive, a file in use)."""
+    _refuse_while_running(running)
+    target = base + '-patch'
+    for taken in (base + '-UPDATE', target):
+        if os.path.exists(taken):
+            raise SetupError(f'{taken} is already there, and the update in {update} cannot go beside the game. Move '
+                             f'that folder out of the way, then pick the update again.')
+    again = (f'Move it next to {base} and name it {os.path.basename(target)}, or press Find game again once it is '
+             'on that drive.')
+    if not _same_drive(update, os.path.dirname(base)):
+        raise SetupError(f'The update in {update} is on another drive than the game. {again}')
+    try:
+        os.rename(update, target)
+    except OSError as err:
+        raise SetupError(f'The update in {update} did not move beside the game ({err.strerror or err}). Close what '
+                         f'uses it (another program, a folder window) and try again, or: {again}') from err
+    return target
 
 
 def around(path, up=1):
@@ -463,11 +598,13 @@ def install_dirs(user_dir):
 
 
 def read_game(game_dir):
-    """What a game folder holds: {'path', 'ok', 'title_id', 'app_ver', 'problem', 'update'}; ok = NHL 19 CUSA11126
-    v1.60. With the update in a folder of its own beside the base (`-UPDATE` / `-patch`, either folder picked), the
-    version is the update's and 'update' names that folder."""
+    """What a game folder holds: {'path', 'ok', 'title_id', 'app_ver', 'problem', 'update', 'mixed'}; ok = NHL 19
+    CUSA11126 v1.60. With the update in a folder of its own beside the base (`-UPDATE` / `-patch`, either folder
+    picked), the version is the update's and 'update' names that folder. 'mixed' names a base and update of two regions
+    (two_regions), '' otherwise: not a problem, but Play asks for the patch first (1.03 R1)."""
     base, update = gamefiles.roots(game_dir)
-    info = {'path': game_dir, 'ok': False, 'title_id': None, 'app_ver': None, 'problem': None, 'update': update}
+    info = {'path': game_dir, 'ok': False, 'title_id': None, 'app_ver': None, 'problem': None, 'update': update,
+            'mixed': ''}
     game_dir = update or base
     try:
         values = {e.key: e.value for e in sfo.parse(_read(os.path.join(game_dir, 'sce_sys', 'param.sfo')))}
@@ -475,18 +612,18 @@ def read_game(game_dir):
         info['problem'] = f'no readable sce_sys\\param.sfo ({e})'
         return info
     info['title_id'], info['app_ver'] = values.get('TITLE_ID'), values.get('APP_VER')
+    if update:
+        info['mixed'] = two_regions(base_title(base), info['title_id'])
     if info['title_id'] not in TITLE_IDS:
         info['problem'] = f"this is {info['title_id'] or 'another game'}, not NHL 19 ({' or '.join(TITLE_IDS)})"
     elif info['app_ver'] != APP_VER:
         info['problem'] = f"NHL 19 version {info['app_ver']}; Overtime needs update {APP_VER}"
-    elif update and two_regions(base_title(base), info['title_id']):
-        info['problem'] = (f"{two_regions(base_title(base), info['title_id'])}. Move {update} out of the way and "
-                           f"install the {base_title(base)} update {APP_VER}")
     elif not os.path.isfile(os.path.join(game_dir, 'eboot.bin')):
         info['problem'] = 'eboot.bin is missing'
     elif _update_only(base):
-        info['problem'] = (f"only NHL 19's update files are in {base}: the base game's archives (databigs\\inxp_10.big "
-                           "and others) are missing. Pick the folder with the base game, or copy the update into it")
+        info['problem'] = (f"only NHL 19's update files are in {base}, not the game itself (databigs\\inxp_10.big and "
+                           "the other game archives are missing). Press Find game and pick eboot.bin in the game's own "
+                           "folder: the update moves beside it")
     else:
         info['ok'] = True
     return info

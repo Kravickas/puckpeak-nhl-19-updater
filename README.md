@@ -30,7 +30,7 @@ Questions, news and help: **[gg.puckpeak.com](https://gg.puckpeak.com)**
   **World of CHEL** (drop-in 6s, 3s, clubs, Ones), **Versus**, **Shootout** and **Threes** work from the game's own
   menus, with drop-in matchmaking.
 - 🎮 **Lobbies, ranks and leaderboards.** Host or join a lobby with a friend, the host picks Versus, Shootout or
-  Threes and the rules, both press Ready and the app starts the match. Every human game counts toward your rank, with match history, live matches,
+  Threes and the rules, both press Ready and the app starts the match. Every human game counts toward your rank, with match history, live scores on a moving rink, replays,
   lobby chat and a ping readout in the corner of the game.
 - 🏟 **32 teams and the 2026-27 season.** The Seattle Kraken and Utah in Play Now, Be a Pro and a 32 Team Expansion
   Draft Franchise; up-to-date rosters for the NHL, AHL and the European leagues; the real NHL, AHL and Liiga calendars.
@@ -63,9 +63,15 @@ Questions, news and help: **[gg.puckpeak.com](https://gg.puckpeak.com)**
 
 Step by step: [QUICKSTART.md](QUICKSTART.md).
 
-Crash reports: when NHL 19 crashes, Overtime sends the game's log (scrubbed), the app and emulator versions, the CPU
-and your ShadNet account number to the Overtime server, which keeps them 30 days at most. Turn it off in
-Multiplayer > Advanced > Reports. The **Logs** button shows every log in one place.
+Crash reports: when NHL 19 crashes, Overtime sends the game's log (scrubbed), the save files the game used (roster,
+career and profile), the app and emulator versions, the CPU and your ShadNet account number to the Overtime server,
+which keeps them 30 days at most. Turn it off in Multiplayer > Advanced > Reports. The **Logs** button shows every
+log in one place.
+
+Live games: with **Share my online games live** on (Multiplayer), an online match sends its score, clock and where
+the puck and the skaters are, about once a second, with the match's number only (no names, no account number).
+Anyone in the app can watch it live and replay it later. Games you play offline are recorded only on your PC.
+Multiplayer > Advanced > What the Overtime server keeps lists everything.
 
 ## 📊 Edit your roster in Excel
 

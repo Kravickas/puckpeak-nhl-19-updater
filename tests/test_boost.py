@@ -389,7 +389,7 @@ def test_the_play_button_is_grey_until_a_game_is_found(sc, world):  # noqa: F811
                                'progress': 0.42}
     sc.boost_part = None
     sc.play = {'state': 'running'}
-    assert sc.play_state()['text'] == 'NHL 19 is running'
+    assert sc.play_state()['text'] == 'NHL 19 is running' and sc.play_state()['running'] is True
 
 
 def test_an_old_boost_record_reads_as_the_kravickas_build(sc):  # noqa: F811

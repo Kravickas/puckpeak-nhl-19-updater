@@ -82,15 +82,59 @@ def match_row(m, you, now):
                  'score_for': sf, 'score_against': sa, 'again': bool(c)}
     return {'id': m['id'], 'ago': ago(now - m['started']), 'mode': m.get('mode') or 'versus', 'rules': short_rules(m.get('rules')), 'status': r['status'],
             'tone': tone, 'text': text, 'mine': bool(mine), 'players': [_side(p, r, you) for p in order], 'entry': entry,
-            'delta': (m.get('deltas') or {}).get(you) if mine and r['status'] == H.CONFIRMED else None, **live_of(m)}
+            'delta': (m.get('deltas') or {}).get(you) if mine and r['status'] == H.CONFIRMED else None,
+            **({'replay': True} if m.get('replay') else {}), **live_of(m)}
+
+
+def _whole(value, low, high):
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def period_name(n):
+    """'1st' .. '3rd', 'OT', then '2OT', '3OT' (assumed numbering until the L0 spike reads a real overtime)."""
+    return {1: '1st', 2: '2nd', 3: '3rd', 4: 'OT'}.get(n) or f'{n - 3}OT'
+
+
+_TEAM = re.compile(r'[A-Z0-9]{2,4}')
+
+
+def live_score_text(v):
+    """(text, note) of a live score from the players' games (1.03 L3: a 1.03 server's `live_score`), or None when it
+    is not one. Which player is home is not known, so a score without the game's own team names says home and away."""
+    if not isinstance(v, dict):
+        return None
+    score = v.get('score')
+    if not (isinstance(score, list) and len(score) == 2 and all(_whole(x, 0, 99) for x in score)):
+        return None
+    period, clock = v.get('period'), v.get('clock')
+    if (period is not None and not _whole(period, 1, 9)) or (clock is not None and not _whole(clock, 0, 3600)):
+        return None
+    teams = v.get('teams')
+    if isinstance(teams, list) and len(teams) == 2 and all(isinstance(t, str) and _TEAM.fullmatch(t) for t in teams):
+        parts = [f'{teams[0]} {score[0]}–{score[1]} {teams[1]}']
+    else:
+        parts = [f'Home {score[0]}, away {score[1]}']
+    if period is not None:
+        parts.append(period_name(period) + (f' {clock // 60}:{clock % 60:02d}' if clock is not None else ''))
+    if v.get('reporters') == 2 and v.get('agreed') is True:
+        note = "Live from both players' games"
+    elif v.get('reporters') == 2:
+        note = "The two players' games differ: the newer is shown"
+    else:
+        note = "Live from one player's game"
+    return ' · '.join(parts), note
 
 
 def live_of(m):
     """{'live': True, 'live_text': '12 min in'} for a match on the ice now (a 0.90.2 server's `live`, seconds of play),
-    else {}. The game sends no score, period or clock while it plays, so the time since the puck drop is all there is."""
+    else {}. The game itself sends no score while it plays; a 1.03 server passes on the one the players' apps read
+    from their games (`live_score`): then live_text is the score, period and clock, and live_note says whose it is."""
     s = m.get('live')
     if not isinstance(s, (int, float)) or isinstance(s, bool):
         return {}
+    shown = live_score_text(m.get('live_score'))
+    if shown:
+        return {'live': True, 'live_text': shown[0], 'live_note': shown[1]}
     return {'live': True, 'live_text': 'just started' if s < 60 else f'{int(s // 60)} min in'}
 
 
@@ -251,6 +295,49 @@ RATES = (('shooting', 'Shooting'), ('saving', 'Saves'), ('faceoffs', 'Faceoffs w
 
 LESS_IS_BETTER = ('pims',)
 
+# 1.03 (owner's step 3): the replay row's stat cells, in the mockup's order. Passing and Power play join two keys each.
+CELLS = (('shots', 'Shots'), ('hits', 'Hits'), ('fow', 'Faceoffs won'), ('toa', 'Time on attack'), ('passing', 'Passing'),
+         ('bs', 'Blocked shots'), ('pims', 'Penalty min'), ('pp', 'Power play'))
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _part(me, them):
+    """My part of the two numbers (0-1) for a cell's bar; half when both are 0; None when a side has no number."""
+    if me is None or them is None:
+        return None
+    return round(me / (me + them), 3) if me + them else 0.5
+
+
+def replay_cells(box):
+    """The stat cells under a replay in my own match row, from that game's raw box score (history.box_score rows):
+    [{label, me, them, part}], `part` my share for the bar or None: the bar compares the two numbers shown (Passing: the
+    two percentages, Power play: the goals). Passing is completed of tried in % (none when nothing was tried), Power
+    play goals/chances; a cell with no number on either side is left out. A Shootout's box holds its
+    attempts only, so it gives that one cell."""
+    raw = {r.get('key'): (_num(r.get('me')), _num(r.get('them')), r.get('label')) for r in box or [] if isinstance(r, dict)}
+    get = lambda key, i: raw[key][i] if key in raw else None       # noqa: E731
+    out = []
+    for key, label in CELLS:
+        if key == 'passing':
+            me, them = [round(100 * get('passc', i) / get('passa', i)) if get('passc', i) is not None and get('passa', i)
+                        else None for i in (0, 1)]
+            text = [f'{v}%' if v is not None else '-' for v in (me, them)]
+        elif key == 'pp':
+            me, them = get('ppg', 0), get('ppg', 1)
+            text = [f'{get("ppg", i)}/{get("ppo", i)}' if get('ppg', i) is not None and get('ppo', i) is not None else '-'
+                    for i in (0, 1)]
+        else:
+            me, them = get(key, 0), get(key, 1)
+            label = raw[key][2] if key == 'shots' and key in raw and raw[key][2] else label    # a Shootout: Attempts
+            text = [_shown(key, me), _shown(key, them)]
+        if me is None and them is None:
+            continue
+        out.append({'label': label, 'me': text[0], 'them': text[1], 'part': _part(me, them)})
+    return out
+
 
 def _their_avg(recent, games):
     """The opponents' per-game numbers over the same Versus games my averages count (their side of each box score), {}
@@ -309,7 +396,7 @@ def games_view(d, now):
               'opponent': m['opponent']['name'], 'team': m['team'], 'opp_team': m['opp_team'], 'for': m['for'],
               'against': m['against'], 'rules': short_rules(m.get('rules')), 'mode': m.get('mode') or 'versus',
               'box': [{'label': r['label'], 'me': _shown(r['key'], r['me']), 'them': _shown(r['key'], r['them'])}
-                      for r in m.get('box') or []], **_woc_of(m)} for m in d['recent']]
+                      for r in m.get('box') or []], 'cells': replay_cells(m.get('box')), **_woc_of(m)} for m in d['recent']]
     return {'w': d['w'], 'l': d['l'], 'played': d['played'], 'gf': d['gf'], 'ga': d['ga'], 'overall': overall,
             'shootout': shootout_view(d.get('shootout')), 'woc': woc_view(d.get('woc')), 'games': games,
             'with_stats': sum(1 for g in games if g['box']), 'chart': goals_chart(d['recent'])}

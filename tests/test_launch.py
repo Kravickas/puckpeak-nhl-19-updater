@@ -1,7 +1,9 @@
 """launch.stop_emulator (lobby Ready restarts NHL 19) and launch.start's online-copy exe. Every process list, window
 and kill here is a fake: nothing touches a real process or window."""
 import ctypes
+import json
 import os
+import pathlib
 import subprocess
 import sys
 import threading
@@ -503,6 +505,70 @@ def test_start_passes_the_window_title_in_the_emulators_environment(world, monke
     assert 'PYINSTALLER_RESET_ENVIRONMENT' in calls[0]['env']
     assert seen == []                                           # a fake popen gets no window watch
     assert proc == 'proc'
+
+
+STRAY = '{"*": "http://localhost:42230"}'     # the file another emulator pack left (a player's, 2026-12-05)
+
+
+def _start(w, calls):
+    return launch.start(str(w['emu']), str(w['game']), running=lambda: False,
+                        popen=lambda cmd, **kw: calls.append(kw) or 'proc')
+
+
+def test_start_points_shadps4_at_overtimes_own_empty_host_overrides(world, monkeypatch):   # noqa: F811
+    """1.02.1: a stray host_overrides.json in shadPS4's data folder sent every app start of Overtime Native v3 to
+    localhost ("Overtime server unreachable" at each lobby match). The variable names Overtime's own file, which
+    that build reads in place of the data folder's, and it has no entries. The player's own file stays as it is."""
+    stray = world['user'] / 'host_overrides.json'
+    stray.write_text(STRAY, encoding='utf-8')
+    monkeypatch.setenv(launch.HOST_OVERRIDES_ENV, str(stray))    # nor one the player's PC already names
+    calls = []
+    _start(world, calls)
+    path = calls[0]['env'][launch.HOST_OVERRIDES_ENV]
+    assert path == str(world['tmp'] / 'apphome' / 'host_overrides.json')
+    with open(path, encoding='utf-8') as f:
+        assert json.load(f) == {}
+    assert stray.read_text(encoding='utf-8') == STRAY
+    with open(path, 'w', encoding='utf-8') as f:     # entries in Overtime's own file are wiped at the next start
+        f.write('{"ot.puckpeak.com": "localhost"}')
+    _start(world, calls)
+    assert calls[1]['env'][launch.HOST_OVERRIDES_ENV] == path and launch.override_entries(path) == 0
+
+
+@pytest.mark.parametrize('text, entries', [
+    (STRAY, 1),
+    ('\ufeff' + STRAY, 1),                                          # a BOM from Notepad
+    ('{"_comment": "x", "a": "b", "c": "", "d": 5, "e": null}', 1),  # shadPS4 skips comments, empty and non-strings
+    ('{}', 0), ('[]', 0), ('not json', 0), ('', 0),
+])
+def test_override_entries_counts_what_shadps4_would_use(tmp_path, text, entries):
+    path = tmp_path / 'host_overrides.json'
+    path.write_text(text, encoding='utf-8')
+    assert launch.override_entries(str(path)) == entries
+    assert launch.override_entries(str(tmp_path / 'none.json')) == 0
+
+
+def test_start_names_stray_host_overrides_in_the_app_log(world, monkeypatch):   # noqa: F811
+    lines = []
+    monkeypatch.setattr(launch.jobs, 'app_log', lambda got, start=False: lines.extend(got))
+    _start(world, [])
+    assert lines == []                                              # nothing stray, nothing said
+    user = pathlib.Path(gamesetup.emu_user_dir(str(world['emu'])))  # the data folder that start uses, on any OS
+    (user / 'host_overrides').mkdir(parents=True)
+    (user / 'host_overrides.json').write_text(STRAY, encoding='utf-8')
+    (user / 'host_overrides' / 'CUSA11126.json').write_text('{"a": "b", "c": "d"}', encoding='utf-8')
+    (user / 'host_overrides' / 'CUSA11116.json').write_text('{}', encoding='utf-8')
+    _start(world, [])
+    assert len(lines) == 2
+    assert 'host_overrides.json has 1 host override(s)' in lines[0] and 'ignore it' in lines[0]
+    assert 'CUSA11126.json has 2 host override(s)' in lines[1] and 'Rename the file' in lines[1]
+
+
+def test_a_broken_look_at_stray_overrides_never_stops_a_start(world, monkeypatch):   # noqa: F811
+    def boom(emu_exe):
+        raise RuntimeError('x')
+    monkeypatch.setattr(launch, 'stray_overrides', boom)
+    assert _start(world, []) == 'proc'
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='the window watch is Windows only')

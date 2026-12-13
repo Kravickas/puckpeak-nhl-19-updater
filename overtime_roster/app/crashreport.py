@@ -1,7 +1,8 @@
 """Opt-in crash and early-end reports (0.81.0, plan WP4). The server side is docs/notes/reports.md (POST /app/report,
 GET /app/report/wanted); the body is gzip of UTF-8 JSON {"v": 1, "reason", "meta", "log"}, a 'cpu' report (Check my
 CPU) also "attach": {"name", "b64"}, one from the Logs window (1.01) also "files": {name: text} (servers before 1.01
-check the four keys and keep the rest as it came).
+check the four keys and keep the rest as it came). From 1.03 a crash, early-end or manual report also carries the save
+folders the game used, zipped under "attach" (pack_saves, build_report: owner 2026-12-09).
 
 Nothing here is sent by itself: multiplayer_ctl asks for it (automatic after a crash while reports are on: 1.01 turns
 them on unless the player said no, multiplayer_ctl.reports_on; the Logs window and the manual button always). scrub() takes out the player's own paths, names, addresses and e-mail addresses, and (own_secrets)
@@ -10,15 +11,19 @@ the ShadNet Online IDs, passwords and tokens of users.json, before a log leaves 
 import base64
 import gzip
 import hashlib
+import io
 import ipaddress
 import json
 import os
 import platform
 import re
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 from overtime_core import net
 
@@ -27,7 +32,8 @@ from . import boost, crosscpu, gamesetup
 
 REASONS = ('crash', 'early_end', 'manual', 'cpu', 'first_run')     # first_run: firstrun.py (Linux, macOS)
 HEAD_LINES, TAIL_LINES = 3000, 20000    # the log's first and last lines (the middle is left out)
-MAX_BODY = 2 << 20                      # the body as sent (gzip), the server's limit
+LOG_BODY = 2 << 20                      # the body without saves (gzip): every server's limit, the one before 1.03
+MAX_BODY = 8 << 20                      # the body with the saves (gzip), a 1.03 server's limit
 MAX_RAW = 20 << 20                      # the unpacked JSON, the server's limit
 META_KEYS, META_KEY, META_TEXT = 64, 40, 300
 SEND_TIMEOUT, WANT_TIMEOUT = 60, 8
@@ -81,6 +87,25 @@ SECRET = '<secret>'
 
 class ReportError(Exception):
     """A report that did not go. `str(err)` is the text to show the player."""
+
+
+class TooBig(ReportError):
+    """The server said 413: a server before 1.03 takes LOG_BODY at most (the report goes again without the saves)."""
+
+
+class Unreachable(ReportError):
+    """No answer: the server could not be reached or closed the connection while the body went. A server before 1.03
+    answers a body past its LOG_BODY with 413 before reading it and closes, so a sender of a few MB often sees only
+    the closed connection (WinError 10053), not the 413."""
+
+
+class ServerError(ReportError):
+    """The server (or the proxy in front of it) answered 5xx. A proxy whose upstream closed on a big body may say 502
+    where the server said 413, so a report with saves goes again without them on this too."""
+
+    def __init__(self, text, code):
+        super().__init__(text)
+        self.code = code
 
 
 # --- scrubbing -----------------------------------------------------------------------------------------------------
@@ -457,12 +482,19 @@ def _files(files, extra):
 
 
 def build(reason, log_text, meta, extra=(), attach=None, files=None):
-    """The gzip body of one report. The log is cut to HEAD_LINES + TAIL_LINES, scrubbed (with `extra`, see scrub), and
-    cut further when the gzip body would pass MAX_BODY (or the JSON MAX_RAW). attach: (file name, bytes) of a file
+    """The gzip body of one report without saves (build_report)."""
+    return build_report(reason, log_text, meta, extra, attach, files)[0]
+
+
+def build_report(reason, log_text, meta, extra=(), attach=None, files=None, saves=None):
+    """(gzip body of one report, whether `saves` is in it). The log is cut to HEAD_LINES + TAIL_LINES, scrubbed (with
+    `extra`, see scrub), and cut further when the gzip body would pass LOG_BODY (or the JSON MAX_RAW). attach: (file name, bytes) of a file
     that holds no personal data (Check my CPU's result zip), sent whole as base64 under 'attach', never scrubbed (a
     replacement would break it); the server keeps the body as it came. files: {name: text} of more text files (the
     Logs window: the app's logs, NHL 19's settings, the system), each cut and scrubbed (_files); when the body is too
-    big the last files go first, then the log is cut further."""
+    big the last files go first, then the log is cut further. saves: the zip of pack_saves, added under 'attach' after
+    the rest fits LOG_BODY, so a save never costs the log and the report still fits an older server without it; left
+    out (meta saves_left_out) when the body with it would pass MAX_BODY."""
     if reason not in REASONS:
         raise ValueError(f'unknown report reason {reason!r}')
     lines = (log_text or '').splitlines()
@@ -470,13 +502,15 @@ def build(reason, log_text, meta, extra=(), attach=None, files=None):
     clean = _meta(meta or {}, extra)
     more = _files(files, extra)
     # a result zip is LZMA already: its body is about its own size (a CPU with three core types: about 1.2 MB)
-    if attach is not None and len(attach[1]) > MAX_BODY:
+    if attach is not None and saves is not None:
+        raise ValueError('a report has one attachment')
+    if attach is not None and len(attach[1]) > LOG_BODY:
         raise ReportError('The file is too big to send.')
     added = {} if attach is None else {'attach': {'name': str(attach[0])[:80],
                                                   'b64': base64.b64encode(attach[1]).decode('ascii')}}
     if added:   # with no log at all: refused at once, not after halving the log down to nothing
         bare = json.dumps({'v': 1, 'reason': reason, 'meta': clean, 'log': '', **added}).encode('utf-8')
-        if len(gzip.compress(bare, 9)) > MAX_BODY:
+        if len(gzip.compress(bare, 9)) > LOG_BODY:
             raise ReportError('The file is too big to send.')
     head, tail = HEAD_LINES, TAIL_LINES
     while True:
@@ -485,8 +519,8 @@ def build(reason, log_text, meta, extra=(), attach=None, files=None):
             doc['files'] = more
         raw = json.dumps(doc, ensure_ascii=False).encode('utf-8')
         body = gzip.compress(raw, 9)
-        if len(body) <= MAX_BODY and len(raw) < MAX_RAW:
-            return body
+        if len(body) <= LOG_BODY and len(raw) < MAX_RAW:
+            break
         if more:
             more.pop(next(reversed(more)))      # the last file first: the log stays whole as long as it can
             clean['files_left_out'] = clean.get('files_left_out', 0) + 1    # so the server's copy says so
@@ -494,11 +528,192 @@ def build(reason, log_text, meta, extra=(), attach=None, files=None):
         if head == 0 and tail == 0:
             if added:       # the file alone does not fit: say so here, not as the server's 413
                 raise ReportError('The file is too big to send.')
-            return body
+            break
         if tail:
             tail //= 2
         else:
             head //= 2
+    if saves is None:
+        return body, False
+    full = json.dumps({**doc, 'attach': {'name': SAVES_NAME, 'b64': base64.b64encode(saves).decode('ascii')}},
+                      ensure_ascii=False).encode('utf-8')
+    if len(full) < MAX_RAW:
+        packed = gzip.compress(full, 6)     # base64 of a packed save: level 9 buys nothing here
+        if len(packed) <= MAX_BODY:
+            return packed, True
+    # again without them, fitted with the meta that says so (the save_* lines no longer say 'in this report')
+    return build_report(reason, log_text, saves_not_sent(meta, 'too big'), extra, attach, files)[0], False
+
+
+# --- the game's save files (1.03, owner 2026-12-09: "we need overtime to get us file we need") ---------------------
+# A crash, early-end or manual report carries the save folders the game mounted, so a crash in a player's roster or
+# career can be checked offline without asking for the files: DATA and INDEX of each (all overtime_core.savefile reads;
+# never sce_sys, whose icon is the game's art), zipped as SAVES_NAME with a SAVES_LIST manifest. A save sent in the
+# last SAVES_KEEP (same sha256) is named with that report's id, not sent again.
+SAVE_NAME = re.compile(r'^[A-Za-z0-9]{1,32}\Z')     # a save folder the game makes (Profile0, RosterCustom0, BeAGM15)
+SAVE_FILES = ('DATA', 'INDEX')
+SAVES_NAME, SAVES_LIST = 'saves.zip', 'saves.json'
+SAVES_COUNT = 4                 # folders in one report at most
+SAVES_MAX = 5 << 20             # the zip at most: with base64 and gzip it stays within MAX_BODY - LOG_BODY
+SAVE_FILE_MAX = 16 << 20        # one file at most (a career save's DATA is about 2.5 MB)
+SAVES_KEEP = 14 * 86400         # a save sent this recently is not sent again (the server keeps reports 30 days)
+CAREER_SAVES = tuple(prefix for prefix, _ in MODES)
+
+
+def mounts(log_text):
+    """The save folders the game mounted, each once at its last mount, the last mounted last."""
+    seq = []
+    for m in MOUNT.finditer(log_text or ''):
+        if m.group(1) in seq:
+            seq.remove(m.group(1))
+        seq.append(m.group(1))
+    return seq
+
+
+def pick_saves(names):
+    """The save folders to send, of `names` (mounts(), or saves_in()'s text): the last career save, the last roster and
+    the last profile, then the others newest first, at most SAVES_COUNT. A name the game could not have made is left
+    out (the name is joined to the save folder)."""
+    if isinstance(names, str):
+        names = [n.strip() for n in names.split(',')]
+    newest = []
+    for n in reversed(list(names or ())):
+        if isinstance(n, str) and SAVE_NAME.match(n) and n not in newest:
+            newest.append(n)
+    out = []
+    for prefixes in (CAREER_SAVES, ('roster',), ('profile',)):
+        hit = next((n for n in newest if n.lower().startswith(prefixes)), None)
+        if hit is not None:
+            out.append(hit)
+    return (out + [n for n in newest if n not in out])[:SAVES_COUNT]
+
+
+def _read_save(folder):
+    """{file name: bytes} of one save folder (SAVE_FILES that are there), or None when DATA cannot be read."""
+    out = {}
+    for name in SAVE_FILES:
+        path = os.path.join(folder, name)
+        try:
+            if os.path.getsize(path) > SAVE_FILE_MAX:
+                return None
+            with open(path, 'rb') as f:
+                out[name] = f.read(SAVE_FILE_MAX + 1)
+        except OSError:
+            if name == 'DATA':
+                return None
+    return out if len(out.get('DATA', b'')) <= SAVE_FILE_MAX else None
+
+
+def _save_sha(files):
+    h = hashlib.sha256()
+    for name in sorted(files):
+        h.update(b'%s\0%d\0' % (name.encode(), len(files[name])))
+        h.update(files[name])
+    return h.hexdigest()
+
+
+def _zip(saves, listing):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        z.writestr(SAVES_LIST, json.dumps(listing, indent=1))
+        for name, files in saves:
+            for leaf, data in files.items():
+                z.writestr(f'{name}/{leaf}', data)
+    return buf.getvalue()
+
+
+IN_REPORT = ', in this report'
+_SENT_LOCK = threading.Lock()   # the crash watch and the Logs window may both remember a report's saves
+
+
+def pack_saves(save_dir, names, sent=None, now=None):
+    """The save folders `names` (pick_saves) of `save_dir` for one report: {'zip': bytes or None, 'meta': {save_<name>:
+    size, time, sha256 and what became of it}, 'sent': {sha256: name} of the folders in the zip}. sent: {sha256: {'rid',
+    'at'}} (load_sent): a folder sent within SAVES_KEEP is named, not zipped. Read only; never raises."""
+    now = time.time() if now is None else now
+    out = {'zip': None, 'meta': {}, 'sent': {}}
+    if not save_dir:
+        return out
+    picked, listing = [], {}
+    for name in pick_saves(names):
+        key = f'save_{name}'
+        try:
+            files = _read_save(os.path.join(save_dir, name))
+            when = os.path.getmtime(os.path.join(save_dir, name, 'DATA')) if files else 0
+        except Exception:   # noqa: BLE001 (a look must never stop a report)
+            files = None
+        if not files:
+            out['meta'][key] = 'not readable'
+            continue
+        sha = _save_sha(files)
+        facts = (f"{len(files['DATA'])} bytes, {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(when))} UTC, "
+                 f"sha256 {sha[:16]}")
+        seen = (sent or {}).get(sha)
+        if isinstance(seen, dict) and isinstance(seen.get('rid'), str) and now - seen.get('at', 0) < SAVES_KEEP:
+            out['meta'][key] = f"{facts}, sent with report {seen['rid']}"
+            continue
+        entry = {'files': {leaf: {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+                           for leaf, data in files.items()},
+                 'modified_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(when)), 'sha256': sha}
+        try:
+            data = _zip(picked + [(name, files)], {**listing, name: entry})
+        except Exception:   # noqa: BLE001
+            out['meta'][key] = f'{facts}, not packed'
+            continue
+        if len(data) > SAVES_MAX:
+            out['meta'][key] = f'{facts}, left out (too big)'
+            continue
+        picked.append((name, files))
+        listing[name] = entry
+        out['zip'], out['sent'][sha] = data, name
+        out['meta'][key] = f'{facts}{IN_REPORT}'
+    return out
+
+
+def saves_not_sent(meta, why):
+    """A copy of `meta` for a report that went without its saves after all: the save_* lines that said 'in this
+    report' say 'left out (why)', and saves_left_out says why."""
+    out = dict(meta or {})
+    for key, value in list(out.items()):
+        if key.startswith('save_') and isinstance(value, str) and value.endswith(IN_REPORT):
+            out[key] = f'{value[:-len(IN_REPORT)]}, left out ({why})'
+    out['saves_left_out'] = why
+    return out
+
+
+def load_sent(path):
+    """{sha256: {'rid', 'at'}} of the saves sent lately ({} when there is no readable file). Never raises."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for key, value in (raw.items() if isinstance(raw, dict) else ()):
+        if not (isinstance(value, dict) and isinstance(value.get('rid'), str)):
+            continue
+        try:
+            at = int(value.get('at') or 0)
+        except (TypeError, ValueError, OverflowError):     # a file edited by hand: that line is not read
+            continue
+        out[key] = {'rid': value['rid'], 'at': at}
+    return out
+
+
+def remember_sent(path, shas, rid, now=None):
+    """Add the saves just sent with report `rid` to the file at `path` (the ones older than SAVES_KEEP go). Never
+    raises."""
+    now = time.time() if now is None else now
+    try:
+        with _SENT_LOCK:
+            kept = {k: v for k, v in load_sent(path).items() if now - v['at'] < SAVES_KEEP}
+            kept.update({sha: {'rid': rid, 'at': int(now)} for sha in shas})
+            tmp = f'{path}.{os.getpid()}.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(kept, f)
+            os.replace(tmp, path)
+    except Exception:   # noqa: BLE001
+        pass
 
 
 # --- the server ----------------------------------------------------------------------------------------------------
@@ -522,16 +737,18 @@ def send(base_url, body, timeout=SEND_TIMEOUT, opener=None):
             raw = r.read()
     except urllib.error.HTTPError as err:
         if err.code == 413:
-            raise ReportError('The report is too big to send.') from None
+            raise TooBig('The report is too big to send.') from None
         if err.code == 429:
             raise ReportError(f'Too many reports from this PC lately. {_retry_text(err)}') from None
         if err.code == 404:
             raise ReportError('The Overtime server does not take reports yet.') from None
         if err.code == 400:
             raise ReportError('The server refused the report.') from None
+        if 500 <= err.code < 600:
+            raise ServerError(f'The server did not take the report (error {err.code}).', err.code) from None
         raise ReportError(f'The server did not take the report (error {err.code}).') from None
     except (urllib.error.URLError, OSError, ValueError) as err:
-        raise ReportError('Could not reach the Overtime server. Check your internet, then try again.') from err
+        raise Unreachable('Could not reach the Overtime server. Check your internet, then try again.') from err
     try:
         doc = json.loads(raw or b'null')
     except ValueError:

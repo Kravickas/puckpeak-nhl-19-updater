@@ -25,23 +25,28 @@
   color-scheme: dark;
 
   /* surfaces */
-  --black: #080A0C;          /* DARK_BLACK: Help bar, drawer */
-  --page: #1D1E29;           /* BLACK_BG_PRIMARY_: the page */
+  /* 1.03 look (owner 2026-12-11: "Look is good", docs/notes/new-look.md): a darker page, see-through tiles, lines and
+     wells that sit on the glass cards (css/look.css); --panel stays solid for menus and dialogs, --solid-* below for
+     anything that is not on a card */
+  --black: #06080C;          /* DARK_BLACK: Help bar, drawer */
+  --page: #0B0E14;           /* the page (was NHL 19's #1D1E29) */
   --panel: #222932;          /* DARK_GRAY_BLUE: cards */
-  --panel-deep: #181D23;     /* DARKER_GRAY_BLUE: card bodies, inputs' wells */
-  --tile: #262A31;           /* tiles, rows, buttons */
-  --tile-hi: #323842;        /* focus and hover: a lighter fill (plus the red bar) */
-  --input: #12161B;          /* text fields and selects */
+  --panel-deep: rgba(4, 7, 11, .34);   /* card bodies, inputs' wells (on a card) */
+  --tile: rgba(255, 255, 255, .05);    /* tiles, rows, buttons (a light veil on the glass) */
+  --tile-hi: rgba(255, 255, 255, .10); /* focus and hover: a lighter veil (plus the red bar) */
+  --input: rgba(3, 6, 10, .42);        /* text fields and selects */
+  --solid-deep: #181D23;     /* the old solid wells: for pop-ups and lists that are not on a card */
+  --solid-input: #12161B;
   --strip: #3A3F47;          /* hatched header strips of the cards */
-  --line: rgba(255, 255, 255, .07);
-  --line-hi: rgba(255, 255, 255, .16);
+  --line: rgba(190, 210, 235, .09);
+  --line-hi: rgba(200, 220, 245, .17);
 
   /* text */
-  --text: #FFFFFF;           /* BRIGHT_WHITE: heads, picked */
-  --text-soft: #E6E6E6;      /* WHITE: body text */
-  --text-2: #B1BAC1;         /* LIGHT_GRAY: secondary */
-  --text-3: #838E96;         /* GRAY: faint, idle tabs */
-  --text-off: #45484C;       /* DARK_GRAY: disabled */
+  --text: #F3F6FA;           /* heads, picked (was pure white) */
+  --text-soft: #DCE3EB;      /* body text */
+  --text-2: #AEBAC8;         /* secondary */
+  --text-3: #9FABBA;         /* faint, idle tabs */
+  --text-off: #4A525E;       /* disabled */
   --steel: #686F74;          /* BLUE_TINTED_GRAY */
 
   /* accents */
@@ -51,13 +56,14 @@
   --dark-red: #760909;       /* DARK_RED */
   --orange: #E4730E;         /* ORANGE */
   --blue: #007EEC;           /* COBALT_BLUE: away games, info */
+  --cyan: #3DD6F5;           /* live rink: home side (the rink's dots and the replay heat) */
   --blue-soft: #4790D0;      /* LIGHT_BLUE / BLUE_NEUTRAL */
   --good: #31C778;           /* GREEN_POSITIVE */
   --on: #1F9E5C;             /* switches and checkboxes when on (red = press or pick) */
   --caution: #F8BF00;        /* YELLOW_CAUTION (Legacy's amber) */
   --bad: #E60041;            /* RED_NEGATIVE */
   --gold: #FFEA8A;           /* GOLD */
-  --glow: rgba(255, 93, 84, .22);
+  --glow: rgba(255, 93, 84, .30);
   /* Puck Peak's metal (puckpeak.com --btnon/--bar): for labels that are not controls (card numbers, FEATURED); red is
      kept for what can be pressed or switched (owner 2026-11-07: "too much red") */
   --metal: linear-gradient(180deg, #FFFFFF 0%, #E3E8EE 45%, #9EA9B6 100%);
@@ -76,5 +82,5 @@
   --focus-bar: 3px;
   --row-h: 32px;
   --help-h: 40px;
-  --ease: cubic-bezier(.2, .7, .2, 1);
+  --ease: cubic-bezier(.2, .8, .2, 1);
 }

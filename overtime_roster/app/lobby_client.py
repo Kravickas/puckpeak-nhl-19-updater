@@ -163,8 +163,18 @@ class LobbyClient:
         """A chat line to the lobby (in the body); the lobby comes back with the chat so far."""
         return self._call('POST', f'/api/lobby/{_code(code)}/say', {'token': token, 'text': text})
 
-    def state(self, code, token):
-        return self._call('POST', f'/api/lobby/{_code(code)}/state', {'token': token})
+    def state(self, code, token, live=None):
+        """My lobby as I see it. live: my game's {score, period, clock} (1.03 L2), which the answer's `live_ok` says
+        the server kept (an older server leaves it out)."""
+        body = {'token': token}
+        if live is not None:
+            body['live'] = live
+        return self._call('POST', f'/api/lobby/{_code(code)}/state', body)
+
+    def live(self):
+        """The live scores of the matches on the ice: {live: [{match, score, period?, clock?, teams?, agreed, reporters,
+        age}], every: seconds between asks} (1.03 L2; an older server answers 404, LobbyRefused)."""
+        return self._call('GET', '/api/lobbies/live')
 
     def leave(self, code, token):
         return self._call('POST', f'/api/lobby/{_code(code)}/leave', {'token': token})
@@ -182,6 +192,11 @@ class LobbyClient:
         """My live link figures ({ping, loss_in, ...} or None) from the game's own reports: a match the game found
         itself, outside a lobby (0.90.2 servers; an older one answers 404, LobbyRefused)."""
         return self._call('POST', '/api/lobbies/link', {'ext': ext}).get('link')
+
+    def link_live(self, ext, live):
+        """link() that also carries my Play game's live score ({score, period, clock, teams?}, 1.03): the whole answer,
+        {link, live_ok}; `live_ok` says whether the server kept it (an older server leaves it out)."""
+        return self._call('POST', '/api/lobbies/link', {'ext': ext, 'live': live})
 
     def history(self, ext=None, pid=None, limit=None):
         """The match history: {me, matches, players, detail}. `ext` only tells the server which pid is mine; `pid` asks

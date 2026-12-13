@@ -55,11 +55,28 @@ async function fixture() {
   return reply.json();
 }
 
+// Fixture answers for named calls: a fixture's `__calls__` maps a call name to its reply; the string 'demo' asks
+// fixture-demo.js for a generated one (moving live frames, a replay), so the pictures show rinks in motion.
+function fixtureApi(state) {
+  const calls = state.__calls__ || {};
+  return new Proxy({ ready: () => state }, {
+    get: (target, name) => {
+      if (name in target) return target[name];
+      if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(calls, name)) return undefined;
+      return (...args) => {
+        const reply = calls[name];
+        if (reply === 'demo') return import('./fixture-demo.js').then((m) => m.demo(name, args));
+        return Promise.resolve(JSON.parse(JSON.stringify(reply)));
+      };
+    },
+  });
+}
+
 export async function connect() {
   if (offline) {
     mode = 'fixture';
     const state = await fixture();
-    api = { ready: () => state };
+    api = fixtureApi(state);
   } else if (token) {
     mode = 'browser';
     api = httpApi();

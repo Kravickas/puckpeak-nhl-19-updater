@@ -1,0 +1,640 @@
+{
+ "slices": {
+  "multiplayer": {
+   "you": {
+    "name": "",
+    "name_from": "",
+    "ext": 16349,
+    "ext_from": "typed",
+    "ext_why": "",
+    "press": true,
+    "presses": true,
+    "shadnet": {
+     "npid": "",
+     "state": null,
+     "ready": false
+    },
+    "hud": {
+     "on": true,
+     "link": true,
+     "available": false,
+     "live": true,
+     "live_available": true,
+     "record": true,
+     "phrases": [
+      "gg",
+      "Good game, rematch?",
+      "Nice one!",
+      "Unlucky",
+      "One sec",
+      "Ready?"
+     ]
+    },
+    "hidden": false
+   },
+   "checks": [
+    {
+     "key": "server",
+     "label": "Server",
+     "tone": "good",
+     "text": "ot.puckpeak.com",
+     "go": null
+    }
+   ],
+   "lag": null,
+   "lobby": null,
+   "lobbies": [],
+   "chel_modes": [
+    {
+     "mode": "chel_dropin",
+     "name": "Drop-in 6s",
+     "split": true
+    },
+    {
+     "mode": "chel_dropin3",
+     "name": "Drop-in 3s",
+     "split": true
+    },
+    {
+     "mode": "chel_gm3on3",
+     "name": "Drop-in Threes",
+     "split": true
+    }
+   ],
+   "game": null,
+   "history": {
+    "supported": true,
+    "loaded": true,
+    "error": "",
+    "busy": false,
+    "matches": [
+     {
+      "id": 5,
+      "ago": "2 min ago",
+      "mode": "versus",
+      "rules": "",
+      "status": "confirmed",
+      "tone": "good",
+      "text": "Confirmed",
+      "mine": true,
+      "players": [
+       {
+        "pid": "a0000000a4",
+        "name": "Ann",
+        "you": true,
+        "team": "PIT",
+        "score": 5,
+        "won": true
+       },
+       {
+        "pid": "a0000000a1",
+        "name": "Bo",
+        "you": false,
+        "team": "NYR",
+        "score": 2,
+        "won": false
+       }
+      ],
+      "entry": null,
+      "delta": 23
+     },
+     {
+      "id": 4,
+      "ago": "2 min ago",
+      "mode": "versus",
+      "rules": "",
+      "status": "confirmed",
+      "tone": "good",
+      "text": "Confirmed",
+      "mine": true,
+      "players": [
+       {
+        "pid": "a0000000a4",
+        "name": "Ann",
+        "you": true,
+        "team": "PIT",
+        "score": 1,
+        "won": false
+       },
+       {
+        "pid": "a0000000a3",
+        "name": "Bo",
+        "you": false,
+        "team": "TOR",
+        "score": 4,
+        "won": true
+       }
+      ],
+      "entry": null,
+      "delta": -25,
+      "replay": true
+     },
+     {
+      "id": 3,
+      "ago": "2 min ago",
+      "mode": "versus",
+      "rules": "",
+      "status": "confirmed",
+      "tone": "good",
+      "text": "Confirmed",
+      "mine": true,
+      "players": [
+       {
+        "pid": "a0000000a4",
+        "name": "Ann",
+        "you": true,
+        "team": "PIT",
+        "score": 3,
+        "won": true
+       },
+       {
+        "pid": "a0000000a1",
+        "name": "Bo",
+        "you": false,
+        "team": "BOS",
+        "score": 2,
+        "won": false
+       }
+      ],
+      "entry": null,
+      "delta": 20,
+      "replay": true
+     },
+     {
+      "id": 2,
+      "ago": "2 min ago",
+      "mode": "versus",
+      "rules": "",
+      "status": "open",
+      "tone": "info",
+      "text": "No result yet",
+      "mine": true,
+      "players": [
+       {
+        "pid": "a0000000a4",
+        "name": "Ann",
+        "you": true,
+        "team": null,
+        "score": null,
+        "won": false
+       },
+       {
+        "pid": "a0000000a2",
+        "name": "Cy1",
+        "you": false,
+        "team": null,
+        "score": null,
+        "won": false
+       }
+      ],
+      "entry": {
+       "opponent": "Cy1",
+       "team": "",
+       "score_for": null,
+       "score_against": null,
+       "again": false
+      },
+      "delta": null,
+      "live": true,
+      "live_text": "4 min in"
+     },
+     {
+      "id": 1,
+      "ago": "2 min ago",
+      "mode": "versus",
+      "rules": "",
+      "status": "open",
+      "tone": "info",
+      "text": "No result yet",
+      "mine": true,
+      "players": [
+       {
+        "pid": "a0000000a4",
+        "name": "Ann",
+        "you": true,
+        "team": "MTL",
+        "score": null,
+        "won": false
+       },
+       {
+        "pid": "a0000000a5",
+        "name": "Cy0",
+        "you": false,
+        "team": "TOR",
+        "score": null,
+        "won": false
+       }
+      ],
+      "entry": {
+       "opponent": "Cy0",
+       "team": "",
+       "score_for": null,
+       "score_against": null,
+       "again": false
+      },
+      "delta": null,
+      "live": true,
+      "live_text": "3 min in"
+     }
+    ],
+    "players": [
+     {
+      "pid": "a0000000a4",
+      "name": "Ann",
+      "you": true,
+      "w": 2,
+      "l": 1,
+      "played": 3,
+      "diff": 1,
+      "rating": 1018,
+      "tier": "Unranked",
+      "rank": null,
+      "placing": 2,
+      "streak": 1
+     },
+     {
+      "pid": "a0000000a3",
+      "name": "Bo",
+      "you": false,
+      "w": 1,
+      "l": 0,
+      "played": 1,
+      "diff": 3,
+      "rating": 1025,
+      "tier": "Unranked",
+      "rank": null,
+      "placing": 4,
+      "streak": 1
+     },
+     {
+      "pid": "a0000000a1",
+      "name": "Bo",
+      "you": false,
+      "w": 0,
+      "l": 2,
+      "played": 2,
+      "diff": -4,
+      "rating": 957,
+      "tier": "Unranked",
+      "rank": null,
+      "placing": 3,
+      "streak": -2
+     }
+    ],
+    "detail": null,
+    "games": {
+     "w": 2,
+     "l": 1,
+     "played": 3,
+     "gf": 9,
+     "ga": 8,
+     "overall": null,
+     "shootout": null,
+     "woc": null,
+     "games": [
+      {
+       "id": 5,
+       "ago": "2 min ago",
+       "status": "confirmed",
+       "result": "W",
+       "opponent": "Bo",
+       "team": "PIT",
+       "opp_team": "NYR",
+       "for": 5,
+       "against": 2,
+       "rules": "",
+       "mode": "versus",
+       "box": [],
+       "cells": []
+      },
+      {
+       "id": 4,
+       "ago": "2 min ago",
+       "status": "confirmed",
+       "result": "L",
+       "opponent": "Bo",
+       "team": "PIT",
+       "opp_team": "TOR",
+       "for": 1,
+       "against": 4,
+       "rules": "",
+       "mode": "versus",
+       "box": [],
+       "cells": [
+        {
+         "label": "Shots",
+         "me": "21",
+         "them": "30",
+         "part": 0.412
+        },
+        {
+         "label": "Hits",
+         "me": "17",
+         "them": "14",
+         "part": 0.548
+        },
+        {
+         "label": "Faceoffs won",
+         "me": "19",
+         "them": "24",
+         "part": 0.442
+        },
+        {
+         "label": "Time on attack",
+         "me": "6:02",
+         "them": "8:31",
+         "part": 0.415
+        },
+        {
+         "label": "Passing",
+         "me": "72%",
+         "them": "79%",
+         "part": 0.477
+        },
+        {
+         "label": "Blocked shots",
+         "me": "6",
+         "them": "9",
+         "part": 0.4
+        },
+        {
+         "label": "Penalty min",
+         "me": "4",
+         "them": "2",
+         "part": 0.667
+        },
+        {
+         "label": "Power play",
+         "me": "0/1",
+         "them": "1/2",
+         "part": 0.0
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "ago": "2 min ago",
+       "status": "confirmed",
+       "result": "W",
+       "opponent": "Bo",
+       "team": "PIT",
+       "opp_team": "BOS",
+       "for": 3,
+       "against": 2,
+       "rules": "",
+       "mode": "versus",
+       "box": [],
+       "cells": [
+        {
+         "label": "Shots",
+         "me": "28",
+         "them": "22",
+         "part": 0.56
+        },
+        {
+         "label": "Hits",
+         "me": "12",
+         "them": "15",
+         "part": 0.444
+        },
+        {
+         "label": "Faceoffs won",
+         "me": "26",
+         "them": "20",
+         "part": 0.565
+        },
+        {
+         "label": "Time on attack",
+         "me": "8:10",
+         "them": "6:44",
+         "part": 0.548
+        },
+        {
+         "label": "Passing",
+         "me": "81%",
+         "them": "74%",
+         "part": 0.523
+        },
+        {
+         "label": "Blocked shots",
+         "me": "7",
+         "them": "5",
+         "part": 0.583
+        },
+        {
+         "label": "Penalty min",
+         "me": "2",
+         "them": "6",
+         "part": 0.25
+        },
+        {
+         "label": "Power play",
+         "me": "1/3",
+         "them": "1/1",
+         "part": 0.5
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "ago": "2 min ago",
+       "status": "open",
+       "result": null,
+       "opponent": "Cy1",
+       "team": null,
+       "opp_team": null,
+       "for": null,
+       "against": null,
+       "rules": "",
+       "mode": "versus",
+       "box": [],
+       "cells": []
+      },
+      {
+       "id": 1,
+       "ago": "2 min ago",
+       "status": "open",
+       "result": null,
+       "opponent": "Cy0",
+       "team": null,
+       "opp_team": null,
+       "for": null,
+       "against": null,
+       "rules": "",
+       "mode": "versus",
+       "box": [],
+       "cells": []
+      }
+     ],
+     "with_stats": 0,
+     "chart": [
+      {
+       "id": 3,
+       "for": 3,
+       "against": 2,
+       "result": "W"
+      },
+      {
+       "id": 4,
+       "for": 1,
+       "against": 4,
+       "result": "L"
+      },
+      {
+       "id": 5,
+       "for": 5,
+       "against": 2,
+       "result": "W"
+      }
+     ]
+    },
+    "form": null,
+    "rating": {
+     "rating": 1018,
+     "tier": "Unranked",
+     "ranked": false,
+     "placing": 2,
+     "rank": null,
+     "of": 0,
+     "change": 23,
+     "streak": 1,
+     "record": "2–1",
+     "modes": [],
+     "hidden": false,
+     "next": {
+      "name": "Pro",
+      "at": 1100,
+      "to_go": 82,
+      "progress": 0.18
+     }
+    },
+    "banner": null,
+    "review": null,
+    "ladder": [
+     {
+      "name": "Hall of Fame",
+      "min": 1700,
+      "blurb": "Legendary, immortalized status.",
+      "you": false
+     },
+     {
+      "name": "Superstar",
+      "min": 1600,
+      "blurb": "A generational talent and MVP contender.",
+      "you": false
+     },
+     {
+      "name": "All-Star",
+      "min": 1500,
+      "blurb": "Recognized across the league as premium talent.",
+      "you": false
+     },
+     {
+      "name": "Captain",
+      "min": 1400,
+      "blurb": "The ultimate team leader and franchise anchor.",
+      "you": false
+     },
+     {
+      "name": "Alternate Captain",
+      "min": 1300,
+      "blurb": "A trusted veteran and secondary locker-room leader.",
+      "you": false
+     },
+     {
+      "name": "Top 6",
+      "min": 1200,
+      "blurb": "A core contributor driving the team's success.",
+      "you": false
+     },
+     {
+      "name": "Pro",
+      "min": 1100,
+      "blurb": "An established, everyday NHL regular.",
+      "you": false
+     },
+     {
+      "name": "Rookie",
+      "min": 1000,
+      "blurb": "Cracking the main NHL roster.",
+      "you": false
+     },
+     {
+      "name": "Minor League",
+      "min": 0,
+      "blurb": "Grinding in the AHL.",
+      "you": false
+     }
+    ],
+    "totals": {
+     "online": 0,
+     "players": 5,
+     "games": 3
+    }
+   },
+   "reports": {
+    "on": false,
+    "asked": true,
+    "seen": true,
+    "busy": false,
+    "note": "",
+    "error": ""
+   },
+   "error": "",
+   "closed": "",
+   "busy": "",
+   "prep": "",
+   "quoted": "signed in ... accountId=16349"
+  }
+ },
+ "__calls__": {
+  "mp_live_frames": "demo",
+  "mp_replay_get": "demo",
+  "mp_local_replay": "demo",
+  "mp_local_replays": {
+   "ok": true,
+   "replays": [
+    {
+     "id": "20261206-2010-PIT-BOS",
+     "size": 2411000,
+     "teams": {
+      "home": "PIT",
+      "away": "BOS"
+     },
+     "score": [
+      3,
+      2
+     ],
+     "date": 1765052400
+    },
+    {
+     "id": "20261205-2145-TOR-MTL",
+     "size": 1186000,
+     "teams": {
+      "home": "TOR",
+      "away": "MTL"
+     },
+     "score": [
+      1,
+      4
+     ],
+     "date": 1764969300
+    },
+    {
+     "id": "20261203-1930-CHI-DET",
+     "size": 640000,
+     "teams": {
+      "home": "CHI",
+      "away": "DET"
+     },
+     "score": [
+      2,
+      2
+     ],
+     "date": 1764790200
+    }
+   ]
+  }
+ },
+ "__note__": "Replay window open (view=matches, open=replay, heat=1): goals, ticks, heat overlay"
+}
