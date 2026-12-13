@@ -21,7 +21,7 @@ and a full roster editor. A free community project, brought to you by [Puck Peak
 2. **Setup → Find game**: pick NHL 19's `eboot.bin`, or the game PKG. From a PKG the app installs the game into a new
    folder next to it; pick the 1.60 update PKG too and it goes beside the game.
 3. The app then downloads the packs by itself (photos and logos, kits and gear, rinks: about 650 MB). When they
-   are in, **Game patch**: press **Patch** and leave the switches as they are (every one is on; switch off what
+   are in, open the **Patch** tab, press **Patch** and leave the switches as they are (every one is on; switch off what
    you do not want). Wait until it says "Patched".
 4. Optional: **Setup → Boost performance** picks the emulator build (Overtime Native is the default), the
    resolution and the frame rate. **Settings** there maps your controller or keyboard.
@@ -69,7 +69,7 @@ Setup tab and says what is missing.
 
 ## Undo
 
-Press **Unpatch** on the Game patch tab. NHL 19 is back as it was. Your game files were never changed.
+Press **Unpatch** on the Patch tab. NHL 19 is back as it was. Your game files were never changed.
 
 ## Help
 
