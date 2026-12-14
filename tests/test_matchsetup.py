@@ -460,3 +460,58 @@ def test_compute_off_stays_out_of_a_lobby_match():
     assert xmlpatch.RES2160_TITLE in played and xmlpatch.resolution(played) == 2160
     assert all(b['name'] != xmlpatch.COMPUTE_OFF_TITLE for b in MS.local_blocks(mine))
     assert xmlpatch.netplay_fingerprint(played) == xmlpatch.netplay_fingerprint(MS.match_xml(r, host))
+
+
+# ---- 1.03.4: a setup left in place (live 2026-12-14: every lobby start stopped at "-mods.own is in the way") -------
+def test_a_start_never_builds_on_a_setup_it_could_not_put_back(world):
+    w = world
+    MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'], running=w['off'], tag='old')
+    seen, said = iter([False, True]), []        # free at the start's look, busy at the restore's (a game starting)
+    with pytest.raises(MS.MatchSetupError) as err:
+        MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'],
+                 running=lambda: next(seen), log=said.append, tag='new')
+    assert str(err.value) == MS.LEFT_IN_PLACE and 'move it away' not in str(err.value)
+    assert MS.tag() == 'old' and any('still in place' in m for m in said)    # the old one stays to be put back
+    assert MS.restore(running=w['off']) == 'done'
+
+
+def test_a_left_own_folder_with_no_journal_comes_back_and_the_start_goes_on(world):
+    w = world
+    before = _snapshot(w)
+    MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'], running=w['off'])
+    os.remove(MS.journal_path())                # the record lost: the match copy in place, the own folder beside it
+    said = []
+    MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'], running=w['off'],
+             log=said.append)
+    assert any('mods folder from an earlier match is back' in m for m in said)
+    assert MS.restore(running=w['off']) == 'done'
+    assert _tree(w['mods']) == before[0] and not os.path.exists(w['mods'] + MS.OWN_SUFFIX)
+
+
+def test_two_folders_of_the_player_are_never_moved(world):
+    w = world
+    own = w['mods'] + MS.OWN_SUFFIX
+    os.makedirs(own)
+    with open(os.path.join(own, 'mine.txt'), 'w') as f:
+        f.write('keep')
+    before = _tree(w['mods'])
+    with pytest.raises(MS.MatchSetupError) as err:
+        MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'], running=w['off'])
+    assert 'Two mods folders' in str(err.value) and 'move it away' not in str(err.value)
+    assert _tree(w['mods']) == before and os.path.isfile(os.path.join(own, 'mine.txt')) and not MS.active()
+
+
+def test_the_app_start_restore_says_what_it_waits_for_and_never_dies_unseen(world, monkeypatch):
+    w = world
+    MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'], running=w['off'])
+    said, seq = [], [True, True, False]
+    assert MS.restore_when_closed(running=lambda: seq.pop(0), log=said.append, sleep=lambda s: None) == 'done'
+    assert sum('put back once NHL 19 is closed' in m for m in said) == 1     # said once, not every 10 s
+    MS.apply(w['game'], w['user'], MS.recipe(w['host']), w['host'], add_layers=w['add'], running=w['off'])
+
+    def broken(**kw):
+        raise ValueError('a bug')
+    monkeypatch.setattr(MS, 'restore', broken)
+    said.clear()
+    assert MS.restore_when_closed(running=w['off'], log=said.append) == 'failed'
+    assert said and 'ValueError: a bug' in said[0]

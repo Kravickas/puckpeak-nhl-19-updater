@@ -1601,6 +1601,12 @@ class MultiplayerCtl(Part):
         self._new_game_link()
         thread.start()
 
+    def _lobby_game(self):
+        """True while a lobby's own start runs (its launch job watches the game it started). 1.03.4: in a lobby whose
+        start failed, a game started from Play is the player's own: its link asks carry the live score and the replay
+        (live 2026-12-14: no live rink for it). Called under mlock."""
+        return bool(self.code) and self.job is not None and self.job.is_alive()
+
     def _new_game_link(self):
         """A game starts: the lag line waits for its own match's figures."""
         with self.mlock:
@@ -1628,7 +1634,7 @@ class MultiplayerCtl(Part):
                     if self.open_link is not None and self.open_link is not threading.current_thread():
                         return      # a newer game's watch took over while this one slept: its corner, its figures
                     readout = self.show_link and self.hud_ok()
-                    mine = not self.code                         # a lobby's poll shows (and notes) its own figures
+                    mine = not self._lobby_game()                # a lobby's poll shows (and notes) its own figures
                 ext = self.ext()[0] if mine else None
                 live = self._play_live_value(st) if ext else None
                 link, sent, kept = None, False, None
@@ -2113,6 +2119,7 @@ class MultiplayerCtl(Part):
         try:
             self._launch()
         except EXPECTED as err:
+            self.ctl.host.log(f'Multiplayer: the match did not start ({err}).')     # 1.03.4: not on the card alone
             self._phase('failed', str(err))
         except Exception as err:    # noqa: BLE001
             self._phase('failed', jobs.log_unexpected(err, 'Multiplayer launch'))

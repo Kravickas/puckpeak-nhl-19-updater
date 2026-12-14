@@ -2,6 +2,22 @@
 
 What changed in each version, for players.
 
+## 1.03.4 (2026-12-14)
+
+Fixes for lobby starts. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
+
+### Fixed
+
+- **A lobby start no longer gets stuck on "NHL 19-mods.own is in the way".** If an earlier lobby match was never
+  put back, the app now puts your own mods folder back by itself and starts the match. If it can't do that yet, it
+  says so and asks you to close NHL 19 and press **Start the game again**. It never tells you to move the folder
+  away any more, which could lose your mods.
+- **Live rink and replay for a game you start yourself while in a lobby.** If the lobby could not start NHL 19 and
+  you started it yourself and found the match in the game, the app treated that game as offline: no live rink, no
+  replay on the server. It now sends the live score and the replay, as for any online game.
+- **Better logs for lobby starts.** When a lobby start fails, or the app is waiting to put an earlier match setup
+  back, it now writes that in the log, so a report shows what happened.
+
 ## 1.03.3 (2026-12-13)
 
 One fix for replays. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.

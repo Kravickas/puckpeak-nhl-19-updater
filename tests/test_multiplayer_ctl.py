@@ -2374,7 +2374,7 @@ def test_a_match_the_game_found_itself_gets_the_corner_readout_too(mp):
     mp._open_link_loop(Proc(1))
     assert rec.calls == [('link', fresh), ('link', None)]                      # the game ended: taken away
     rec.calls.clear()
-    mp.code = 'K7M2Q'                                                          # in a lobby: its own poll shows it
+    mp.code, mp.job = 'K7M2Q', RUNNING_JOB                                     # a lobby's own start: its poll shows it
     mp._open_link_loop(Proc(2))
     assert rec.calls == []
 
@@ -3164,6 +3164,9 @@ def test_a_play_reader_bug_stops_the_reader_not_the_link_ask(mp, monkeypatch, li
     assert len(live) == 1 and live[0].closed            # not made again in the same match
 
 
+RUNNING_JOB = type('Job', (), {'is_alive': lambda s: True})()
+
+
 @pytest.mark.parametrize('case', ['no emulator path', 'not Windows', 'switched off', 'in a lobby'])
 def test_no_play_reader_without_what_it_needs(mp, monkeypatch, live, case):
     answers = [FRESH] * 3
@@ -3176,9 +3179,19 @@ def test_no_play_reader_without_what_it_needs(mp, monkeypatch, live, case):
     elif case == 'switched off':
         mp.set_live(False)
     else:
-        mp.code = 'K7M2Q'                               # a lobby's own poll sends its score
+        mp.code, mp.job = 'K7M2Q', RUNNING_JOB          # a lobby's own start: its poll sends its score
     mp._open_link_loop(PlayProc(3), emu=emu)
     assert live == [] and all(a is None for a in asks) and gaps == [MC.LAG_POLL] * 3
+
+
+def test_a_play_game_in_a_lobby_whose_start_failed_sends_its_live_score(mp, monkeypatch, live):
+    """1.03.4 (live 2026-12-14): the lobby's start failed, the player started NHL 19 from Play and found the match
+    in the game; the lobby runs no game, so the Play watch reads and sends the score (the live rink, the replay)."""
+    answers = [FRESH] * 3
+    gaps, asks = play_rig(mp, monkeypatch, answers)
+    mp.code, mp.job = 'K7M2Q', None                     # in the lobby, its start job over (failed)
+    mp._open_link_loop(PlayProc(3), emu='emu.exe')
+    assert len(live) == 1 and any(a is not None for a in asks)
 
 
 def test_a_replaced_play_watch_closes_its_reader(mp, monkeypatch, live):

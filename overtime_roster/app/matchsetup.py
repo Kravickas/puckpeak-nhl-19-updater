@@ -349,6 +349,28 @@ def _config_values(cfg, user, xml_text, timing):
     return cfg
 
 
+LEFT_IN_PLACE = ('An earlier match setup is still in place and could not be put back yet. Close NHL 19 if it is '
+                 'open, then press Start the game again.')
+
+
+def _own_back(mods, own, log):
+    """1.03.4: the player's own folder (`own`) left beside the game with no journal to put it back. When the folder in
+    its place is a match copy of this app (it carries the marker) or nothing, the own folder goes back and the start
+    goes on; when it is a folder of the player's too, nothing is moved and the player is told which two folders to
+    check (never "move it away": that loses the mods folder once a later restore runs)."""
+    if os.path.isdir(mods) and os.path.isfile(os.path.join(mods, MARKER)):
+        trash = mods + TRASH_SUFFIX
+        if os.path.exists(trash) and not _remove_view(trash):
+            raise MatchSetupError(f'{trash} is in the way and is not a match folder of this app; move it away')
+        os.rename(mods, trash)
+        _remove_view(trash)
+    elif os.path.exists(mods):
+        raise MatchSetupError(f'Two mods folders are there: {mods} and {own} (left by an earlier match). Keep the one '
+                              f'with your mods as {os.path.basename(mods)} and move the other one out of that folder.')
+    os.rename(own, mods)
+    log('Match setup: your own mods folder from an earlier match is back')
+
+
 def apply(game_dir, user_dir, r, own_text, add_layers=None, running=None, log=lambda m: None, tag=None):
     """Put the match setup in place for `game_dir` / `user_dir` with recipe `r` (checked) and this player's own patch
     text (for the local-only blocks). `add_layers(game_dir, layers)` adds missing layers on the swapped-in view
@@ -364,7 +386,10 @@ def _apply(game_dir, user_dir, r, own_text, add_layers, running, log, tag):
         raise MatchSetupError('NHL 19 is running: close the game first')
     check(r)
     if active():
-        restore(running=running, log=log)
+        got = restore(running=running, log=log)
+        if active():        # 1.03.4: never build a new setup on top of one that is still in place (live 2026-12-14)
+            log(f'Match setup: an earlier match setup is still in place ({got}); this start waits for it')
+            raise MatchSetupError(LEFT_IN_PLACE)
     xml_text = match_xml(r, own_text)
     if not xmlpatch.targets(xml_text)['redirector']:     # an unpatched game: the caller passes a built patch instead
         raise MatchSetupError('the match patch names no server (pass a patch built for the server)')
@@ -376,7 +401,7 @@ def _apply(game_dir, user_dir, r, own_text, add_layers, running, log, tag):
         if os.path.exists(leftover) and not _remove_view(leftover):
             raise MatchSetupError(f'{leftover} is in the way and is not a match folder of this app; move it away')
     if os.path.exists(own):
-        raise MatchSetupError(f'{own} is in the way (an earlier match setup that was not put back?); move it away')
+        _own_back(mods, own, log)
     j = {'v': VERSION, 'game_dir': game_dir, 'mods': mods, 'view': view, 'own': own, 'user_dir': user_dir,
          'started': int(time.time()), 'steps': [], 'tag': tag, 'id': os.urandom(8).hex()}
     _save(j)
@@ -511,12 +536,19 @@ def restore_when_closed(running=None, log=lambda m: None, sleep=time.sleep, ever
     seen = identity()
     if seen is None:
         return 'none'
+    said = False
     while True:
         try:
             got = restore(running=running, log=log, only=seen)
         except (MatchSetupError, OSError) as err:
             log(f'Match setup: your own setup could not be put back yet ({err})')
             return 'failed'
+        except Exception as err:    # noqa: BLE001 - 1.03.4: a daemon thread dies unseen; say it (live 2026-12-14)
+            log(f'Match setup: your own setup could not be put back ({type(err).__name__}: {err})')
+            return 'failed'
         if got != 'later':
             return got
+        if not said:
+            log('Match setup: an earlier match setup is still in place; it is put back once NHL 19 is closed')
+            said = True
         sleep(every)
