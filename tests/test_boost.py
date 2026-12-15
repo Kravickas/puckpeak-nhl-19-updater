@@ -614,3 +614,29 @@ def test_a_gone_app_build_goes_to_the_chosen_build_not_a_found_shadps4(sc, insta
     assert sc.found['user_dir'] != str(portable)
     assert not boost.same(sc.emulator, str(sc.world['emu']))   # the found one is not remembered either
     assert [u['npid'] for u in sc.found['users']] == ['skater']   # the account in the builds' data folder
+
+
+# --- 1.04 G5: a build that crashes NHL 19 at start (docs/release/v1.04.0-crashes.md) ------------------------------
+@pytest.mark.parametrize('emu, want', [('main.11557f2', True), ('nhl-test.d334436', True), ('main.e771049', True),
+                                       ('main.1234567', False), ('overtime-native-v3-fg.a2ed480', False),
+                                       ('?', False), (None, False)])
+def test_the_builds_that_crashed_at_start_are_known(emu, want):
+    assert boost.crashing(emu) is want
+
+
+@pytest.mark.parametrize('rev, crashing', [('11557f2aa', True), ('1234567aa', False)])
+def test_a_portable_crashing_build_does_not_hold_play_or_the_switch(sc, monkeypatch, tmp_path, rev, crashing):  # noqa: F811
+    own = tmp_path / 'own' / 'shadPS4.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'x')
+    real = gamesetup.emulator_build
+    monkeypatch.setattr(gamesetup, 'emulator_build', lambda exe: {'version': '0.12', 'rev': rev, 'branch': 'main',
+                                                                  'remote': ''} if boost.same(exe, str(own)) else real(exe))
+    monkeypatch.setattr(boost, 'own_portable', lambda exe: boost.same(exe, str(own)))
+    sc.emulator = str(own)
+    exe, build, why = sc._play_exe()
+    if crashing:
+        assert build == sc.build and why == '' and boost.refused(str(own)) is None
+    else:
+        assert (exe, build) == (str(own), None) and 'own user folder' in why
+        assert 'own user folder' in boost.refused(str(own))

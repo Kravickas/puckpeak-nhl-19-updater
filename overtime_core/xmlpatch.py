@@ -97,6 +97,8 @@ CHEL_MAX_TITLE = 'WoC: every attribute of a created player at 99'
 ONES_TWO_TITLE = 'Ones: two players can start a match'
 CLASSIC32_TITLE = 'C32: 32 clubs in Classic Franchise and Season'
 DAILY_COUNT_TITLE = 'F6f: count guard in the Franchise daily per-team update'
+TRADE_STATE_TITLE = 'F7: missing franchise state on the trade screen'
+DRAFT_TEAM_TITLE = 'F8: missing team on the draft board'
 # the player class kernel's two attribute store loops (0x43597f0): goalie 0x435a400, skater 0x435a7c0
 CHEL_MAX_LOOPS = ('0x475A400', '0x475A7C0')
 # 0.99.1 (owner 2026-11-23: "give option to players in lobby to choose the stats for players"): the host of a World of
@@ -300,6 +302,48 @@ FEATURES = {
         [('0x4615021', 'E95A6F4D019090'),
          ('0x5AEBF80', '488B8424F806000031FFB904000000488B50088B3285F6780201F78B720485F6780201F78B720885F6780201F7'
                        '8B720C85F6780201F74883C048FFC975D18B8424A0000000E95E90B2FE')]),
+    'trade_state': Feature(
+        TRADE_STATE_TITLE,
+        """  <!-- The trade screen's team builder 0x21ac2c0 maps nhl-data:franchise:state (OrganizationFranchiseStateList,
+       service 0x1093d70) by FranchiseId, finds each team's entry by TeamId (left 0x21ac6c9, right list 0x21acada)
+       and reads its "State" through the map lookup 0x3951160 with no null check. A team with no entry (team 499,
+       the 32nd team, in the careers that crash) passes a null map: 0xc0000005 at 0x39511be, Propose Trade
+       (docs/notes/franchise-crash-20261215.md). Both sides' "no State" branches (0x21ac802, 0x21acc90) passed a null
+       map as well, so they become the caves: hooks 0x21ac791 / 0x21acc07 skip a team with no entry to the
+       TeamStateLocalized store (0x21ac89f / 0x21acd5d; the status text stays as it was), else the original
+       instruction; a null State takes the same skip. -->""",
+        [('0x25AC791', 'EB749090909090'),
+         ('0x25AC802', 'E9980000004D85E40F848F000000488B8540FFFFFFE97CFFFFFF'),
+         ('0x25ACC07', 'E9930000009090'),
+         ('0x25ACC90', '4D89F74C8BB520FFFFFFE9BE0000004D85ED0F84B5000000488B8540FFFFFFE95AFFFFFF')]),
+    'draft_team': Feature(
+        DRAFT_TEAM_TITLE,
+        """  <!-- The draft board builder 0x196f1b0 (getPlayerInfo; DraftedPlayer, TeamBioPresentationList) looks up each
+       player's TeamId and OriginalTeamId in a team-bio map keyed by team id (r10 at 0x19705c9, r13 at 0x1970629;
+       a miss leaves 0) and reads r10's bucket count at 0x197064c with no null check. A pick with TeamId -1 left r10
+       at 0: 0xc0000005 at 0x197064c on opening the draft (lab: the 32-team career after one simmed season; report
+       lvl5ubjba3; docs/notes/franchise-crash-20261215.md). Hook 0x197064c -> cave 0x56ebfca (text padding): a
+       missing team takes the original team's entry (one more reference, so both releases balance), then the two
+       moved reads and back to 0x1970654. A found team runs as before.
+       The draft's pick table (16-byte entries at [draft+0x6a0]: byte 2 round, byte 4 original team, byte 5 owner team)
+       is rebuilt from the saved picks by 0x4383ba0. The same careers keep a pick whose owner is -1; the CPU pick job
+       0x4384720 then reads its team slot at index -1 (0x4386814) and crashes at 0x4386988 once that pick is on the
+       clock (lab, after F8). Hook 0x4383e27 (the copy loop's mov [entry+8], -1) -> caves 0x4383ed2, 0x4384293,
+       0x43844c0 (alignment padding after no-return calls): the mov, then an owner below 0 takes the original team,
+       back to 0x4383e30.
+       The drafted-player builder 0x1982400 looks up each player's DraftTeamId in the team-bio hash map (0x1984994);
+       a miss leaves rdx 0 (0x1984a00) and 0x1984a02 reads [rdx+0x20]: the crash on OK after the draft ends (lab,
+       DraftTeamId -1). Hook 0x1984a00 -> the 10-byte padding at 0x19849f6 (after an unconditional jmp): a miss
+       takes the map's first filled bucket (lodsq over the buckets in rsi, dead after) and joins the found path
+       0x19849e3 (one more reference, released as before). -->""",
+        [('0x1D7064C', 'E979B9D703909090'),
+         ('0x5AEBFCA', '4D85D275084D89EAF041FF4214498B72284D8B4220E9704628FC'),
+         ('0x4783E27', 'E9A600000090909090'),
+         ('0x4783ED2', '41834C3108FFE9B6030000'),
+         ('0x4784293', '410FB744310484E4E920020000'),
+         ('0x47844C0', '0F896AF9FFFF4188443105E960F9FFFF'),
+         ('0x1D84A00', 'EBF4'),
+         ('0x1D849F6', '48AD4885C074F9EBE490')]),
     'bap32': Feature(
         BAP32_TITLE,
         """  <!-- Be a Pro's Choose Team job (0x14827b0) sends Context "Exhibition"; its lea at 0x1482899 points at the job's
@@ -339,7 +383,7 @@ FEATURES = {
 # bap32 and expansion32 stay last: DEFAULT[:-2] is the patch without the 32-team switch (xmlpatch.expansion32_off)
 DEFAULT = ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
            'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two', 'ledger_cap',
-           'classic32', 'daily_count', 'bap32', 'expansion32')
+           'classic32', 'daily_count', 'trade_state', 'draft_team', 'bap32', 'expansion32')
 # DEFAULT for an eboot the cross-vendor block does not name (for_eboot): the same file without it
 NO_CROSSVENDOR = tuple(f for f in DEFAULT if f != 'crossvendor')
 # what earlier versions wrote: repoint takes such a file as its own and writes today's DEFAULT (a player's next Play
@@ -347,7 +391,8 @@ NO_CROSSVENDOR = tuple(f for f in DEFAULT if f != 'crossvendor')
 # DEFAULT (a candidate testers ran; neither has res720), the fifth 0.90.0's (no woc_unlock), the sixth and seventh
 # 0.98.0's DEFAULT and NO_CROSSVENDOR (no chel_max), the eighth and ninth 0.99.1's (no res2160 / res2880 / res4320 / compute_off:
 # 0.99.2, Kravickas's PR #4), the next two 0.99.2's (no ones_two), the next two 1.00.0's first candidates
-# (no classic32), and the last two 1.00.0's and 1.01.0's (no daily_count).
+# (no classic32), the next two 1.00.0's and 1.01.0's (no daily_count), and the last two 1.02.0's to 1.03.x's
+# (no trade_state or draft_team).
 EARLIER = (('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'ledger_cap', 'bap32', 'expansion32'),
            ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'ledger_cap', 'bap32', 'expansion32'),
            ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'threes_rewards', 'ledger_cap',
@@ -380,7 +425,13 @@ EARLIER = (('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'ledger_cap', 'bap32'
             'ledger_cap', 'classic32', 'bap32', 'expansion32'),
            ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
             'res4320', 'compute_off', 'threes_rewards', 'woc_unlock', 'chel_max', 'ones_two', 'ledger_cap', 'classic32',
-            'bap32', 'expansion32'))
+            'bap32', 'expansion32'),
+           ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
+            'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two',
+            'ledger_cap', 'classic32', 'daily_count', 'bap32', 'expansion32'),
+           ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
+            'res4320', 'compute_off', 'threes_rewards', 'woc_unlock', 'chel_max', 'ones_two', 'ledger_cap', 'classic32',
+            'daily_count', 'bap32', 'expansion32'))
 # the Resolution choice: 1080 is the game's own (no block on), the others one block each
 RESOLUTION_BLOCKS = {720: RES720_TITLE, 1440: RES1440_TITLE, 2160: RES2160_TITLE, 2880: RES2880_TITLE,
                      4320: RES4320_TITLE}
@@ -646,12 +697,14 @@ def has_ones_two(text):
 # online), Be a Pro (offline only, off with the league switch), the Threes unlock guard (only a lookup that would crash
 # changes), the WoC item unlock (menus only), Ones with two players (only a setup check that would refuse the match
 # changes; each game makes that check itself), 32 clubs in Classic Franchise and Season (offline mode creation only),
-# the Franchise daily count guard (offline Franchise days; only a count that would loop forever changes)
+# the Franchise daily count guard (offline Franchise days; only a count that would loop forever changes), the trade
+# screen's state guard and the draft board's team guard (offline Franchise menus; only a lookup that would crash
+# changes)
 # and the server's name (one lobby is one server, whatever name or address
 # the app was given).
 LOCAL_ONLY_TITLES = (RES1440_TITLE, RES720_TITLE, RES2160_TITLE, RES2880_TITLE, RES4320_TITLE, COMPUTE_OFF_TITLE,
                      REPLAYS60_TITLE, BAP32_TITLE, THREES_REWARDS_TITLE, WOC_UNLOCK_TITLE, ONES_TWO_TITLE,
-                     CLASSIC32_TITLE, DAILY_COUNT_TITLE)
+                     CLASSIC32_TITLE, DAILY_COUNT_TITLE, TRADE_STATE_TITLE, DRAFT_TEAM_TITLE)
 # Local blocks a lobby match leaves out (matchsetup.local_blocks), so every app-lobby match plays without them: Compute
 # off is offline only until a pair run shows two games with and without it stay in step (owner 2026-11-23). Open
 # matchmaking from the game's own menus pairs on the base version only, so there a game Played with it keeps it.

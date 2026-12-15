@@ -88,6 +88,23 @@ def custom(emu):
     return None if not label else label not in OURS
 
 
+# 1.04 G5 (docs/release/v1.04.0-crashes.md): builds Overtime does not make that crashed NHL 19 at its start in every
+# report they sent (17 reports, 3 PCs, 1.01-1.02: address_space.cpp:204 on main, controller.cpp:363 on nhl-test)
+CRASHING = frozenset({'main.e771049', 'main.11557f2', 'nhl-test.d334436'})
+
+
+def crashing(emu):
+    """True for an install's 'emu' text ('<branch>.<rev7>') of a build that crashed NHL 19 at start (CRASHING)."""
+    return isinstance(emu, str) and emu in CRASHING
+
+
+def crashing_exe(exe):
+    """The 'emu' text of a shadPS4 exe that is a CRASHING build, else ''."""
+    build = gamesetup.emulator_build(exe) if exe else None
+    emu = f"{build['branch']}.{build['rev'][:7]}" if build else ''
+    return emu if crashing(emu) else ''
+
+
 def exe_path(build=KRAVICKAS):
     if build == NIGHTLY:        # retired: no folder is made for it (app_dir would make one)
         return os.path.join(paths.app_home(), *RETIRED_FOLDER, packdownload.EMULATOR_EXE)
@@ -136,7 +153,7 @@ def refused(current, on=True):
     """Why the build cannot change now, or None. `current`: the shadPS4 the app uses."""
     if overlay.emulator_running():
         return 'Close shadPS4 first.'
-    if on and current and build_of(current) is None and own_portable(current):
+    if on and current and build_of(current) is None and own_portable(current) and not crashing_exe(current):
         return ('Your shadPS4 keeps its saves and settings in its own user folder, so the Overtime build would not '
                 'find them.')
     return None

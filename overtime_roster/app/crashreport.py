@@ -55,16 +55,24 @@ THREAD = re.compile(r'<Critical> \((?P<thread>[^()\r\n]*)\)')
 # the modules the game loaded, from shadPS4's linker lines (an address is named module+offset: the bases move per run)
 MODULE = re.compile(r'LoadModuleToMemory: (?:Loading module (?P<name>\S+) to (?P<base>0x[0-9A-Fa-f]+)'
                     r'|base_size \.+: (?P<size>0x[0-9A-Fa-f]+))')
+# 1.04 (docs/release/v1.04.0-crashes.md): the 1.04 emulator's crash dump, written after the fault line: where the
+# faulting instruction is (module+offset and the instruction) and the return addresses into game modules on the stack
+DUMP_AT = re.compile(r'Overtime crash at: (?P<at>[^\r\n]+)')
+DUMP_STACK = re.compile(r'Overtime crash stack: (?P<stack>[^\r\n]+)')
+RES_APPLIED = re.compile(r'Applied patch: Resolution \d+x(\d+)')     # a Resolution block the emulator applied
+DMEM_APPLIED = re.compile(r'extraDmemInMbytes is (\d+) MB')          # the Additional DMem the emulator used
 SCREEN = re.compile(r'open: path = (\S+)\.lreq\s')      # a UI screen the game opened (no nested repeats: 20 MB logs)
 # the mode from the mounted saves (the last career save mounted): save folder prefix, lower case -> words
 MODES = (('beapro', 'Be a Pro'), ('beagm', 'Franchise'), ('season', 'Season'), ('threeonthree', 'Threes'))
 # what a crash was from its exit code when the log names nothing (Windows NTSTATUS; Linux/macOS: -signal or 128+signal)
 NT_KINDS = {0xC0000005: 'memory error', 0xC0000409: 'emulator stopped itself', 0x80000003: 'emulator check failed',
-            0xC000001D: 'bad instruction'}
+            0xC000001D: 'bad instruction', 0xCFFFFFFF: 'stopped responding'}
 SIGNAL_KINDS = {11: 'memory error', 6: 'emulator stopped itself', 5: 'emulator check failed', 4: 'bad instruction'}
 # what a crash was, in words, from its line or the end lines (Linux: "Unhandled access violation" is <Critical>)
 KINDS = ((re.compile(r'Shader binary info not found'), 'shader error'),
          (re.compile(r'Device lost'), 'graphics device lost'),
+         # 1.04 G2: the emulator's Vulkan checks (device lost without its own line, a failed Vulkan call)
+         (re.compile(r'(?:vk_\w+|texture_cache)\.(?:cpp|h):\d+ \w+: Assertion Failed'), 'graphics error'),
          (re.compile(r'Unhandled Exception code 0x[eE]06[dD]7363'), 'emulator error'),
          (re.compile(r'Unhandled Exception code 0x[cC]0000005|Unhandled access violation'), 'memory error'),
          (re.compile(r'Unhandled Exception code 0x[cC]000001[dD]'), 'bad instruction'),
@@ -353,6 +361,11 @@ def log_facts(log_text, exit_code=None):
     if not crashed(text, exit_code):
         return out
     out['crash_line'], out['crash_kind'] = crash_line(text, exit_code), crash_kind(text, exit_code)
+    _, end = _end(text) if _code(exit_code) != 0 else ('', '')
+    for key, pattern, group in (('crash_at', DUMP_AT, 'at'), ('stack', DUMP_STACK, 'stack')):
+        m = pattern.search(end)
+        if m:
+            out[key] = m.group(group).strip()[:META_TEXT]
     line = out['crash_line']
     if line:
         m = SIGNAL.search(line) or LINUX_SIGNAL.search(line)
@@ -365,7 +378,21 @@ def log_facts(log_text, exit_code=None):
         if not out['thread']:
             m = THREAD.search(line)
             out['thread'] = m.group('thread') if m else ''
+    if out['crash_kind'] == 'memory error' and dmem_short(text):
+        out['crash_kind'] = 'resolution without its memory'
     return out
+
+
+def dmem_short(log_text):
+    """True when the game ran a Resolution patch that needs Additional DMem (gamesetup.DMEM_FOR) and the emulator
+    logged less than that (no extraDmemInMbytes line = 0). Lab g4b 2026-12-15: 1440p with none crashes at video start
+    (libc.prx+0x19472, the 1.04 crash ledger's rgo4kvclp7); with 3500 it boots."""
+    heights = [int(h) for h in RES_APPLIED.findall(log_text or '')]
+    need = max((gamesetup.DMEM_FOR.get(h, 0) for h in heights), default=0)
+    if not need:
+        return False
+    m = DMEM_APPLIED.search(log_text)
+    return (int(m.group(1)) if m else 0) < need
 
 
 # --- the meta ------------------------------------------------------------------------------------------------------

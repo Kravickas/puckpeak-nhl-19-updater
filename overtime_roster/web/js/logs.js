@@ -34,6 +34,14 @@ export function copyText(text) {
   return Promise.resolve(old());
 }
 
+// 1.04 (docs/release/v1.04.0-crashes.md, G2/G3c): what the player can do about a graphics crash
+const TIPS = {
+  'graphics device lost': 'The graphics driver stopped the game. Update your GPU driver. If it happens again, turn DLSS 5 and frame generation off and pick a lower Resolution in Setup.',
+  'graphics error': 'The graphics driver refused the game. Update your GPU driver. If it happens again, turn DLSS 5 and frame generation off and pick a lower Resolution in Setup.',
+  'stopped responding': 'The emulator stopped responding and Windows closed it. If Windows says "not responding" at start, choose Wait: the first start can take a minute. If it freezes every time, update your GPU driver from NVIDIA, AMD or Intel; on a laptop, set shadPS4 to the dedicated GPU in Windows graphics settings.',
+  'resolution without its memory': 'The game ran above 1080p without the extra memory that Resolution needs. Pick your Resolution again in Setup (it sets Additional DMem with it), or play at 1080p.',
+};
+
 // the newest game in words: what went wrong and what became of its report
 function Last({ last, on }) {
   if (!last) return html`<p class="lg-last">No game was played since this update.</p>`;
@@ -45,6 +53,7 @@ function Last({ last, on }) {
     <p><b>Last game, ${last.when}: NHL 19 crashed (${last.kind || 'crash'}).</b>${sent || ''}
       ${!last.report && (last.error ? ` The report did not go (${last.error}).`
         : on ? ' No report of it reached Overtime yet: send it from here.' : ' Automatic reports are off: send it from here.')}</p>
+    ${TIPS[last.kind] && html`<p class="lg-tip">${TIPS[last.kind]}</p>`}
     ${last.line && html`<code class="lg-line" title=${last.line}>${last.line}</code>`}
   </div>`;
 }

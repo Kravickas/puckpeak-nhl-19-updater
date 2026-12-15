@@ -456,6 +456,8 @@ def test_too_big_files_go_last_first_and_the_log_stays_whole(pc):
      'memory error'),
     ('[Debug] <Critical> SignalHandler: Unhandled Exception code 0xC000001D at 0x61d166b\n', 'bad instruction'),
     ('[Debug] <Critical> image.cpp:128 Create: Assertion Failed!\n', 'emulator check failed'),
+    ('[Debug] <Critical> (shadPS4:GpuCommandProcessor) vk_platform.h:66 Check: Assertion Failed!\n', 'graphics error'),
+    ('[Debug] <Critical> (General Job 0) vk_semaphore.cpp:38 Refresh: Assertion Failed!\n', 'graphics error'),
     ('[Kernel] <Critical> something new\n', 'crash'),
     ('[Loader] <Info> a normal game\n', ''),
 ])
@@ -481,6 +483,7 @@ def test_an_old_throw_is_never_the_crash_line_nor_its_kind():
     (3221226505, 'emulator stopped itself'),    # 0xC0000409: a fail-fast, the log names nothing
     (2147483651, 'emulator check failed'),      # 0x80000003: an assertion's break
     (3221225501, 'bad instruction'),            # 0xC000001D
+    (3489660927, 'stopped responding'),    # 0xCFFFFFFF: APPLICATION_HUNG, Windows closed it as not responding (1.04)
     (-11, 'memory error'), (139, 'memory error'), (-6, 'emulator stopped itself'), (-4, 'bad instruction'),
     (1, 'crash'),
     (0, ''),
@@ -536,6 +539,47 @@ def test_an_address_is_named_by_the_module_the_log_put_there(address, where):
     fault = SEGV.replace('0x5ac966d', address)
     facts = CR.log_facts(_career_log(fault, 'BeAPro0'))
     assert facts['where'] == where and facts['address'] == address and facts['mode'] == 'Be a Pro'
+
+
+# --- the 1.04 emulator's crash dump (docs/release/v1.04.0-crashes.md) ------------------------------------------------
+DUMP = ('[Debug] <Error> (Loading Job 3) signals.cpp:181 OvertimeCrashDump: Overtime crash regs: rip=0x5ac966d '
+        'rsp=0x7ff00 rbp=0x0 rax=0x0 rbx=0x1 rcx=0x2 rdx=0x3 rsi=0x4 rdi=0x0 r8=0x0 r9=0x0 r10=0x0 r11=0x0 r12=0x0 '
+        'r13=0x0 r14=0x0 r15=0x0\n'
+        '[Debug] <Error> (Loading Job 3) signals.cpp:186 OvertimeCrashDump: Overtime crash at: eboot.bin+0x39511be '
+        'mov r13, [rdi+0x20]\n'
+        '[Debug] <Error> (Loading Job 3) signals.cpp:206 OvertimeCrashDump: Overtime crash stack: eboot.bin+0x1a2b3c '
+        'eboot.bin+0x4d5e6f\n')
+
+
+def test_the_crash_dump_names_the_instruction_and_its_callers():
+    facts = CR.log_facts(_career_log(SEGV + DUMP, 'Profile0', 'BeAGM16'), 3221225477)
+    assert facts['crash_at'] == 'eboot.bin+0x39511be mov r13, [rdi+0x20]'
+    assert facts['stack'] == 'eboot.bin+0x1a2b3c eboot.bin+0x4d5e6f'
+    assert facts['crash_line'] == SEGV.strip() and facts['where'] == 'eboot.bin+0x16966d'
+
+
+def test_a_dump_from_before_the_fault_or_a_normal_close_is_not_carried():
+    assert 'stack' not in CR.log_facts(_career_log(DUMP + PLAY + SEGV, 'Profile0'), 3221225477)
+    assert 'stack' not in CR.log_facts(_career_log(PLAY + DUMP, 'Profile0'), 0)
+
+
+RES1440 = '[Loader] <Info> () memory_patcher.cpp:417 PatchMemory: Applied patch: Resolution 2560x1440 (Kravickas), ' \
+          'Offset: 0x7f2bd70, Value: B8000A0000\n'
+
+
+@pytest.mark.parametrize('dmem, kind', [(None, 'resolution without its memory'), (3500, 'memory error'),
+                                        (6000, 'memory error')])
+def test_a_crash_above_1080p_without_its_dmem_is_named(dmem, kind):
+    """Lab g4b 2026-12-15: 1440p with no Additional DMem crashes at video start (rgo4kvclp7); with 3500 it boots."""
+    head = RES1440 + (f'[Kernel.Vmm] <Warning> () memory.cpp:70 SetupMemoryRegions: extraDmemInMbytes is {dmem} MB! '
+                      'Old Direct Size: 0x148000000\n' if dmem else '')
+    facts = CR.log_facts(head + _career_log(SEGV, 'Profile0'), 3221225477)
+    assert facts['crash_kind'] == kind
+
+
+def test_1080p_or_a_clean_close_is_never_named_for_dmem():
+    assert CR.log_facts(_career_log(SEGV, 'Profile0'), 3221225477)['crash_kind'] == 'memory error'
+    assert CR.log_facts(RES1440 + _career_log(PLAY, 'Profile0'), 0)['crash_kind'] == ''
 
 
 def test_a_log_without_a_module_map_cannot_place_the_address():

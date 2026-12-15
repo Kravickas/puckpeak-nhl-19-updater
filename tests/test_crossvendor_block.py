@@ -60,7 +60,7 @@ def test_hooks_jump_into_caves_and_nothing_overlaps():
 def test_default_carries_the_block_and_an_unknown_eboot_does_not():
     assert 'crossvendor' in xmlpatch.DEFAULT and xmlpatch.DEFAULT[-2:] == ('bap32', 'expansion32')
     assert xmlpatch.NO_CROSSVENDOR == tuple(f for f in xmlpatch.DEFAULT if f != 'crossvendor')
-    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count')  # 0.99.2; 1.00.0; 1.02
+    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team')  # 0.99.2; 1.00.0; 1.02
     assert xmlpatch.EARLIER[3] == tuple(f for f in xmlpatch.DEFAULT
                                         if f not in ('res720', 'woc_unlock', 'chel_max') + new)   # 0.81.0 cand.
     assert xmlpatch.EARLIER[4] == tuple(f for f in xmlpatch.DEFAULT if f not in ('woc_unlock', 'chel_max') + new)
@@ -68,10 +68,10 @@ def test_default_carries_the_block_and_an_unknown_eboot_does_not():
     assert xmlpatch.EARLIER[6] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('chel_max',) + new)
     assert xmlpatch.EARLIER[7] == tuple(f for f in xmlpatch.DEFAULT if f not in new)            # 0.99.1's file
     assert xmlpatch.EARLIER[8] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in new)
-    assert xmlpatch.EARLIER[9] == tuple(f for f in xmlpatch.DEFAULT if f not in ('ones_two', 'classic32', 'daily_count'))  # 0.99.2's
-    assert xmlpatch.EARLIER[10] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('ones_two', 'classic32', 'daily_count'))
-    assert xmlpatch.EARLIER[11] == tuple(f for f in xmlpatch.DEFAULT if f not in ('classic32', 'daily_count'))     # 1.00.0's first candidates
-    assert xmlpatch.EARLIER[12] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('classic32', 'daily_count'))
+    assert xmlpatch.EARLIER[9] == tuple(f for f in xmlpatch.DEFAULT if f not in ('ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team'))  # 0.99.2's
+    assert xmlpatch.EARLIER[10] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team'))
+    assert xmlpatch.EARLIER[11] == tuple(f for f in xmlpatch.DEFAULT if f not in ('classic32', 'daily_count', 'trade_state', 'draft_team'))     # 1.00.0's first candidates
+    assert xmlpatch.EARLIER[12] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('classic32', 'daily_count', 'trade_state', 'draft_team'))
     for sha in crossvendor.EBOOT_SHA256:
         assert xmlpatch.for_eboot(sha) == xmlpatch.for_eboot(sha.upper()) == xmlpatch.DEFAULT
     assert xmlpatch.for_eboot('0' * 64) == xmlpatch.for_eboot(None) == xmlpatch.NO_CROSSVENDOR

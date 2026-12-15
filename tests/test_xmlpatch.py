@@ -34,6 +34,7 @@ def test_targets_and_blocks():
         'Compute features off (Kravickas)', xmlpatch.THREES_REWARDS_TITLE, 'Cross-vendor exact math (rcp/rsqrt)',
         xmlpatch.WOC_UNLOCK_TITLE, xmlpatch.CHEL_MAX_TITLE, xmlpatch.ONES_TWO_TITLE,
         'R1: cap check on the Franchise per-team list append', xmlpatch.CLASSIC32_TITLE, xmlpatch.DAILY_COUNT_TITLE,
+        xmlpatch.TRADE_STATE_TITLE, xmlpatch.DRAFT_TEAM_TITLE,
         'BAP32: Seattle in Be a Pro', 'E32: 32 teams in every mode']
     off = (xmlpatch.RES1440_TITLE, xmlpatch.RES720_TITLE, xmlpatch.RES2160_TITLE, xmlpatch.RES2880_TITLE,
            xmlpatch.RES4320_TITLE, xmlpatch.COMPUTE_OFF_TITLE)
@@ -154,9 +155,10 @@ def test_ledger_cap_is_default_and_wired():
     """In DEFAULT since R1's runs c1 / e1 (expansion career to the season-2 preseason with no crash), before the
     Classic Franchise block, the daily count guard, the Be a Pro block and the 32-team switch (the last two stay
     last)."""
-    assert xmlpatch.DEFAULT[-5:] == ('ledger_cap', 'classic32', 'daily_count', 'bap32', 'expansion32')
+    assert xmlpatch.DEFAULT[-7:] == ('ledger_cap', 'classic32', 'daily_count', 'trade_state', 'draft_team', 'bap32',
+                                     'expansion32')
     text = xmlpatch.build('localhost', newline='\n')
-    block = xmlpatch.parse(text)[-5]
+    block = xmlpatch.parse(text)[-7]
     assert block['enabled'] and block['name'] == 'R1: cap check on the Franchise per-team list append'
     assert block['lines'] == xmlpatch.FEATURES['ledger_cap'].lines and len(block['lines']) == 2 + 2 * len(RESIDUAL)
     (hook_a, hook_v), (cave_a, cave_v) = block['lines'][:2]
@@ -544,7 +546,7 @@ def test_repoint_brings_a_0_98_file_up_with_chel_max():
     """0.98.0's files (DEFAULT and NO_CROSSVENDOR, no CHEL max block) get the block on the next Play (Ready and Play
     repoint with for_eboot's features), every switch kept."""
     nucleus = 'https://91.98.195.150/'
-    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count')  # 0.99.2 to 1.02.0
+    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team')  # 0.99.2 to 1.02.0
     assert xmlpatch.EARLIER[5] == tuple(f for f in xmlpatch.DEFAULT if f not in ('chel_max',) + new)
     assert xmlpatch.EARLIER[6] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('chel_max',) + new)
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 1440) for e in (True, False)):
@@ -562,7 +564,7 @@ def test_repoint_brings_a_0_99_1_file_up_with_the_new_resolutions_and_compute_of
     """0.99.1's files (DEFAULT and NO_CROSSVENDOR without res2160 / res2880 / res4320 / compute_off) get the blocks on
     the next Play, off, every switch kept; after that the 4K / 5K / 8K choice and Compute off can be set."""
     nucleus = 'https://91.98.195.150/'
-    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count')
+    new = ('res2160', 'res2880', 'res4320', 'compute_off', 'ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team')
     assert xmlpatch.EARLIER[7] == tuple(f for f in xmlpatch.DEFAULT if f not in new)
     assert xmlpatch.EARLIER[8] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in new)
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 1440) for e in (True, False)):
@@ -704,8 +706,8 @@ def test_repoint_brings_a_0_99_2_file_up_with_ones_two_and_it_is_local():
     """0.99.2's files (DEFAULT and NO_CROSSVENDOR without the Ones block) get it on the next Play, every switch kept;
     the block is each player's own, so a 0.99.2 game and a newer one still share the netplay fingerprint."""
     nucleus = 'https://91.98.195.150/'
-    assert xmlpatch.EARLIER[9] == tuple(f for f in xmlpatch.DEFAULT if f not in ('ones_two', 'classic32', 'daily_count'))
-    assert xmlpatch.EARLIER[10] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('ones_two', 'classic32', 'daily_count'))
+    assert xmlpatch.EARLIER[9] == tuple(f for f in xmlpatch.DEFAULT if f not in ('ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team'))
+    assert xmlpatch.EARLIER[10] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('ones_two', 'classic32', 'daily_count', 'trade_state', 'draft_team'))
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
         def make(features):
             text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
@@ -725,8 +727,8 @@ def test_repoint_brings_a_1_00_0_candidate_file_up_with_classic32_and_it_is_loca
     """The first 1.00.0 candidates' files (DEFAULT and NO_CROSSVENDOR without the C32 block) get it on the next Play,
     every switch kept; the block only changes offline mode creation, so the netplay fingerprint stays."""
     nucleus = 'https://91.98.195.150/'
-    assert xmlpatch.EARLIER[11] == tuple(f for f in xmlpatch.DEFAULT if f not in ('classic32', 'daily_count'))
-    assert xmlpatch.EARLIER[12] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('classic32', 'daily_count'))
+    assert xmlpatch.EARLIER[11] == tuple(f for f in xmlpatch.DEFAULT if f not in ('classic32', 'daily_count', 'trade_state', 'draft_team'))
+    assert xmlpatch.EARLIER[12] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('classic32', 'daily_count', 'trade_state', 'draft_team'))
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
         def make(features):
             text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
@@ -840,10 +842,9 @@ def test_repoint_brings_a_1_01_0_file_up_with_the_daily_count_guard_and_it_is_lo
     v101 = ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
             'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two',
             'ledger_cap', 'classic32', 'bap32', 'expansion32')     # 1.01.0's DEFAULT as released (f49b11b)
-    assert xmlpatch.EARLIER[13] == v101 == tuple(f for f in xmlpatch.DEFAULT if f != 'daily_count')
+    assert xmlpatch.EARLIER[13] == v101 == tuple(f for f in xmlpatch.DEFAULT if f not in ('daily_count', 'trade_state', 'draft_team'))
     assert xmlpatch.EARLIER[14] == tuple(f for f in v101 if f != 'crossvendor')
-    assert xmlpatch.EARLIER[14] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f != 'daily_count')
-    assert len(xmlpatch.EARLIER) == 15
+    assert xmlpatch.EARLIER[14] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('daily_count', 'trade_state', 'draft_team'))
     for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
         def make(features):
             text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
@@ -854,6 +855,87 @@ def test_repoint_brings_a_1_01_0_file_up_with_the_daily_count_guard_and_it_is_lo
             new = xmlpatch.repoint(old, 'ot.puckpeak.com', nucleus, features=features)
             assert new == make(features) and xmlpatch.DAILY_COUNT_TITLE in new
             assert xmlpatch.netplay_fingerprint(new) == xmlpatch.netplay_fingerprint(old)
+
+def test_repoint_brings_a_1_03_file_up_with_the_trade_state_guard_and_it_is_local():
+    """1.02.0's to 1.03.x's files (DEFAULT and NO_CROSSVENDOR without the F7 block) get it on the next Play, every
+    switch kept; it only changes offline Franchise menus, so the netplay fingerprint stays."""
+    nucleus = 'https://91.98.195.150/'
+    v103 = ('eagain', 'redirector', 'qos_ncrt', 'nucleus', 'replays60', 'res1440', 'res720', 'res2160', 'res2880',
+            'res4320', 'compute_off', 'threes_rewards', 'crossvendor', 'woc_unlock', 'chel_max', 'ones_two',
+            'ledger_cap', 'classic32', 'daily_count', 'bap32', 'expansion32')     # 1.03.4's DEFAULT as released
+    assert xmlpatch.EARLIER[15] == v103 == tuple(f for f in xmlpatch.DEFAULT if f not in ('trade_state', 'draft_team'))
+    assert xmlpatch.EARLIER[16] == tuple(f for f in xmlpatch.NO_CROSSVENDOR if f not in ('trade_state', 'draft_team'))
+    assert len(xmlpatch.EARLIER) == 17
+    for newline, value, e32 in ((n, v, e) for n in ('\r\n', '\n') for v in (720, 1080, 2160) for e in (True, False)):
+        def make(features):
+            text = xmlpatch.with_resolution(xmlpatch.build('ot.puckpeak.com', nucleus, features, newline), value)
+            return text if e32 else xmlpatch.expansion32_off(text)
+        for old, features in ((make(xmlpatch.EARLIER[15]), xmlpatch.DEFAULT),
+                              (make(xmlpatch.EARLIER[16]), xmlpatch.NO_CROSSVENDOR)):
+            assert xmlpatch.TRADE_STATE_TITLE not in old
+            new = xmlpatch.repoint(old, 'ot.puckpeak.com', nucleus, features=features)
+            assert new == make(features) and xmlpatch.TRADE_STATE_TITLE in new and xmlpatch.DRAFT_TEAM_TITLE in new
+            assert xmlpatch.netplay_fingerprint(new) == xmlpatch.netplay_fingerprint(old)
+
+
+def test_trade_state_guard_bytes():
+    """F7's hooks replace exactly one mov rax, [rbp-0xc0] each, and its caves sit in the two "no State" branches that
+    passed a null map (0x21ac802..0x21ac82e, 0x21acc90..0x21accc9; nothing jumps into their middle)."""
+    lines = dict(xmlpatch.FEATURES['trade_state'].lines)
+    assert lines['0x25AC791'] == 'EB749090909090' and lines['0x25ACC07'] == 'E9930000009090'   # 7 bytes each
+    assert len(bytes.fromhex(lines['0x25AC802'])) <= 0x2c and len(bytes.fromhex(lines['0x25ACC90'])) <= 0x39
+    block = next(b for b in xmlpatch.parse(xmlpatch.build('localhost')) if b['name'] == xmlpatch.TRADE_STATE_TITLE)
+    assert block['enabled'] and xmlpatch.TRADE_STATE_TITLE in xmlpatch.LOCAL_ONLY_TITLES
+
+
+def test_draft_team_guard_bytes():
+    """F8's hook replaces the two reads at 0x197064c (8 bytes) with a jmp to the 26-byte text-padding gap at 0x56ebfca,
+    which ends with a jmp back to 0x1970654; the gap is used by no other block."""
+    import struct
+    lines = dict(xmlpatch.FEATURES['draft_team'].lines)
+    hook, cave = bytes.fromhex(lines['0x1D7064C']), bytes.fromhex(lines['0x5AEBFCA'])
+    assert len(hook) == 8 and hook[0] == 0xE9 and 0x197064c + 5 + struct.unpack_from('<i', hook, 1)[0] == 0x56ebfca
+    assert len(cave) == 26 and 0x56ebfca + 26 <= 0x56ebfe4 and cave[-5] == 0xE9
+    assert 0x56ebfca + 26 + struct.unpack_from('<i', cave, 22)[0] == 0x1970654
+    assert cave[13:21] == bytes.fromhex('498B72284D8B4220')    # the two moved reads
+    used = [(int(ln[0], 16), int(ln[0], 16) + (ln[1] if isinstance(ln[1], int) else len(ln[1]) // 2)) for f, feat in xmlpatch.FEATURES.items()
+            if f != 'draft_team' for ln in feat.lines]
+    assert not any(a < 0x5AEBFCA + 26 and b > 0x5AEBFCA for a, b in used)
+    block = next(b for b in xmlpatch.parse(xmlpatch.build('localhost')) if b['name'] == xmlpatch.DRAFT_TEAM_TITLE)
+    assert block['enabled'] and xmlpatch.DRAFT_TEAM_TITLE in xmlpatch.LOCAL_ONLY_TITLES
+
+
+def test_draft_pick_owner_guard_bytes():
+    """F8's pick-table guard: the 9-byte hook at 0x4383e27 jumps through three padding caves (14, 13 and 16 bytes,
+    each used by no other block) and both exits land on 0x4383e30; the hooked mov comes first in the chain."""
+    import struct
+    lines = dict(xmlpatch.FEATURES['draft_team'].lines)
+    code = {int(a, 16) - 0x400000: bytes.fromhex(lines[a]) for a in ('0x4783E27', '0x4783ED2', '0x4784293', '0x47844C0')}
+    room = {0x4383e27: 9, 0x4383ed2: 14, 0x4384293: 13, 0x43844c0: 16}
+    assert all(len(code[a]) <= room[a] for a in code)
+
+    def jmp(at, off):    # target of the rel32 jump whose opcode ends at off
+        return at + off + 4 + struct.unpack_from('<i', code[at], off)[0]
+    assert code[0x4383e27][0] == 0xE9 and jmp(0x4383e27, 1) == 0x4383ed2
+    assert code[0x4383ed2][:6] == bytes.fromhex('41834C3108FF') and jmp(0x4383ed2, 7) == 0x4384293   # or [entry+8], -1
+    assert code[0x4384293][8] == 0xE9 and jmp(0x4384293, 9) == 0x43844c0
+    assert jmp(0x43844c0, 2) == 0x4383e30 and jmp(0x43844c0, 12) == 0x4383e30
+    used = [(int(ln[0], 16), int(ln[0], 16) + (ln[1] if isinstance(ln[1], int) else len(ln[1]) // 2))
+            for f, feat in xmlpatch.FEATURES.items() if f != 'draft_team' for ln in feat.lines]
+    assert not any(a < 0x400000 + c + room[c] and b > 0x400000 + c for a, b in used for c in room)
+
+
+def test_draft_team_id_guard_bytes():
+    """F8's DraftTeamId guard: 0x1984a00 (xor edx, edx, 2 bytes) jumps into the 10-byte padding at 0x19849f6, whose
+    bucket scan joins the found path at 0x19849e3; no other block touches either range."""
+    lines = dict(xmlpatch.FEATURES['draft_team'].lines)
+    hook, cave = bytes.fromhex(lines['0x1D84A00']), bytes.fromhex(lines['0x1D849F6'])
+    assert hook == bytes.fromhex('EBF4') and 0x1984a02 - 0x0c == 0x19849f6
+    assert len(cave) <= 10 and cave[:2] == bytes.fromhex('48AD')    # lodsq
+    assert cave[7] == 0xEB and 0x19849f6 + 9 + (cave[8] - 0x100) == 0x19849e3
+    used = [(int(ln[0], 16), int(ln[0], 16) + (ln[1] if isinstance(ln[1], int) else len(ln[1]) // 2))
+            for f, feat in xmlpatch.FEATURES.items() if f != 'draft_team' for ln in feat.lines]
+    assert not any(a < 0x1D84A02 and b > 0x1D849F6 for a, b in used)
 
 
 def test_has_ones_two_wants_the_block_enabled_and_whole():

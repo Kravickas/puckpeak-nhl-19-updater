@@ -492,6 +492,52 @@
       <Line Type="bytes" Address="0x5AEBF80" Value="488B8424F806000031FFB904000000488B50088B3285F6780201F78B720485F6780201F78B720885F6780201F78B720C85F6780201F74883C048FFC975D18B8424A0000000E95E90B2FE"/>
     </PatchList>
   </Metadata>
+  <!-- The trade screen's team builder 0x21ac2c0 maps nhl-data:franchise:state (OrganizationFranchiseStateList,
+       service 0x1093d70) by FranchiseId, finds each team's entry by TeamId (left 0x21ac6c9, right list 0x21acada)
+       and reads its "State" through the map lookup 0x3951160 with no null check. A team with no entry (team 499,
+       the 32nd team, in the careers that crash) passes a null map: 0xc0000005 at 0x39511be, Propose Trade
+       (docs/notes/franchise-crash-20261215.md). Both sides' "no State" branches (0x21ac802, 0x21acc90) passed a null
+       map as well, so they become the caves: hooks 0x21ac791 / 0x21acc07 skip a team with no entry to the
+       TeamStateLocalized store (0x21ac89f / 0x21acd5d; the status text stays as it was), else the original
+       instruction; a null State takes the same skip. -->
+  <Metadata Name="F7: missing franchise state on the trade screen" AppVer="01.60" AppElf="eboot.bin" isEnabled="true">
+    <PatchList>
+      <Line Type="bytes" Address="0x25AC791" Value="EB749090909090"/>
+      <Line Type="bytes" Address="0x25AC802" Value="E9980000004D85E40F848F000000488B8540FFFFFFE97CFFFFFF"/>
+      <Line Type="bytes" Address="0x25ACC07" Value="E9930000009090"/>
+      <Line Type="bytes" Address="0x25ACC90" Value="4D89F74C8BB520FFFFFFE9BE0000004D85ED0F84B5000000488B8540FFFFFFE95AFFFFFF"/>
+    </PatchList>
+  </Metadata>
+  <!-- The draft board builder 0x196f1b0 (getPlayerInfo; DraftedPlayer, TeamBioPresentationList) looks up each
+       player's TeamId and OriginalTeamId in a team-bio map keyed by team id (r10 at 0x19705c9, r13 at 0x1970629;
+       a miss leaves 0) and reads r10's bucket count at 0x197064c with no null check. A pick with TeamId -1 left r10
+       at 0: 0xc0000005 at 0x197064c on opening the draft (lab: the 32-team career after one simmed season; report
+       lvl5ubjba3; docs/notes/franchise-crash-20261215.md). Hook 0x197064c -> cave 0x56ebfca (text padding): a
+       missing team takes the original team's entry (one more reference, so both releases balance), then the two
+       moved reads and back to 0x1970654. A found team runs as before.
+       The draft's pick table (16-byte entries at [draft+0x6a0]: byte 2 round, byte 4 original team, byte 5 owner team)
+       is rebuilt from the saved picks by 0x4383ba0. The same careers keep a pick whose owner is -1; the CPU pick job
+       0x4384720 then reads its team slot at index -1 (0x4386814) and crashes at 0x4386988 once that pick is on the
+       clock (lab, after F8). Hook 0x4383e27 (the copy loop's mov [entry+8], -1) -> caves 0x4383ed2, 0x4384293,
+       0x43844c0 (alignment padding after no-return calls): the mov, then an owner below 0 takes the original team,
+       back to 0x4383e30.
+       The drafted-player builder 0x1982400 looks up each player's DraftTeamId in the team-bio hash map (0x1984994);
+       a miss leaves rdx 0 (0x1984a00) and 0x1984a02 reads [rdx+0x20]: the crash on OK after the draft ends (lab,
+       DraftTeamId -1). Hook 0x1984a00 -> the 10-byte padding at 0x19849f6 (after an unconditional jmp): a miss
+       takes the map's first filled bucket (lodsq over the buckets in rsi, dead after) and joins the found path
+       0x19849e3 (one more reference, released as before). -->
+  <Metadata Name="F8: missing team on the draft board" AppVer="01.60" AppElf="eboot.bin" isEnabled="true">
+    <PatchList>
+      <Line Type="bytes" Address="0x1D7064C" Value="E979B9D703909090"/>
+      <Line Type="bytes" Address="0x5AEBFCA" Value="4D85D275084D89EAF041FF4214498B72284D8B4220E9704628FC"/>
+      <Line Type="bytes" Address="0x4783E27" Value="E9A600000090909090"/>
+      <Line Type="bytes" Address="0x4783ED2" Value="41834C3108FFE9B6030000"/>
+      <Line Type="bytes" Address="0x4784293" Value="410FB744310484E4E920020000"/>
+      <Line Type="bytes" Address="0x47844C0" Value="0F896AF9FFFF4188443105E960F9FFFF"/>
+      <Line Type="bytes" Address="0x1D84A00" Value="EBF4"/>
+      <Line Type="bytes" Address="0x1D849F6" Value="48AD4885C074F9EBE490"/>
+    </PatchList>
+  </Metadata>
   <!-- Be a Pro's Choose Team job (0x14827b0) sends Context "Exhibition"; its lea at 0x1482899 points at the job's
        own name ("nhl-job:bap-creation:...") as a marker. by-league-id (0x13c4910): the Context test at 0x13c4e13 sets
        bit 7 of [rbp-0x2c9] for a marked request, and the Exhibition limit block at 0x13c53af keeps team 399 for it.

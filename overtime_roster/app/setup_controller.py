@@ -1082,7 +1082,7 @@ class SetupController(Part):
         build must download first."""
         current = self.known_emulator()
         own = current if current and boost.build_of(current) is None else (self.boost.get('emulator') or '')
-        if own and os.path.isfile(own) and boost.own_portable(own):
+        if own and os.path.isfile(own) and boost.own_portable(own) and not boost.crashing_exe(own):    # 1.04 G5
             return own, None, ('Your shadPS4 keeps its saves in its own user folder, so NHL 19 starts on it, not on the '
                                f'{self._build_label()} build.')
         build = self.build
@@ -2902,7 +2902,13 @@ class SetupController(Part):
                         'NHL 19 is running. Close it before you save or delete a roster.')
         if build is None:
             return tile('emulator', 'Found', 'good', 'Found shadPS4. It does not say which version it is.')
-        theirs = boost.custom(f"{build['branch']}.{build['rev'][:7]}")     # 1.02 C8
+        emu = f"{build['branch']}.{build['rev'][:7]}"
+        if boost.crashing(emu):         # 1.04 G5
+            return tile('emulator', build['version'], 'bad',
+                        f"Found shadPS4 {build['version']} ({build['branch']}, {build['rev'][:7]}). This build crashes "
+                        "NHL 19 at start (players' crash reports), so Play starts the Overtime build chosen below. "
+                        "Your shadPS4 and its saves stay as they are.")
+        theirs = boost.custom(emu)      # 1.02 C8
         note = " Not an Overtime build: crashes on it may be the build's own." if theirs else ''
         return tile('emulator', build['version'], 'good',
                     f"Found shadPS4 {build['version']} ({build['branch']}, {build['rev'][:7]}).{note}")

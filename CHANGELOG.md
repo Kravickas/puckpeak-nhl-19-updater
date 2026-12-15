@@ -2,6 +2,38 @@
 
 What changed in each version, for players.
 
+## 1.04.0 (2026-12-15)
+
+Franchise crash fixes. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
+Your next Play brings the new patch lines in by itself; you don't need to press Patch.
+
+### Fixed
+
+- **Franchise no longer crashes when you trade or answer a trade offer.** Opening a trade, making an offer, or
+  getting a counter-offer could crash the game. We reproduced it in a 32-team career, fixed it, and played a whole
+  season through the trade deadline and the playoffs on the fix.
+- **The draft no longer crashes.** Three crashes are fixed:
+  - when the draft opens (the draft board),
+  - at the first computer pick,
+  - when you press OK after the last pick.
+
+  All three were reproduced, then a full draft, the re-sign phase and free agency ran through to the next
+  preseason on the fix.
+- **Builds that crash NHL 19 at start.** Two shadPS4 builds we don't make crashed at start in every report sent with
+  them. If you use one, Setup now says so, and Play starts the Overtime build. Your own shadPS4 and its saves stay
+  as they are.
+- **Clearer crash reports.** The Logs page explains graphics-driver crashes, a game that stopped responding, and a
+  Resolution above 1080p without the extra memory it needs, and says what you can do about each one.
+
+### Still open
+
+The crashes below are not fixed in this release. Please keep sending reports when they happen.
+- A crash during an online match on some PCs, shown as "SearchBinaryInfo". The fix is in our emulator build, but
+  that build has not been released yet.
+- Graphics "device lost" crashes. These come from the GPU driver: update your driver first.
+- Crashes where the log stops before the crash line, so the report has no address.
+- Rare franchise crashes when loading a career, and a crash in Threes. We have too few reports to reproduce them yet.
+
 ## 1.03.4 (2026-12-14)
 
 Fixes for lobby starts. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.
