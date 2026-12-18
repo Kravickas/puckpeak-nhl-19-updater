@@ -21,7 +21,7 @@ from overtime_core.art import SPARE as ART_SPARE
 
 from .. import VERSION
 from . import (careercheck, crosscpu, gamesetup, jobs, launch, matchsetup, onlinetag, packdownload, patch, patchmeter,
-               paths, savegame, selfupdate, update)
+               paths, savegame, selfupdate, starter, update)
 from .packdownload import PackError
 from .registry import Part
 from .shell import friendly_date
@@ -1213,6 +1213,23 @@ def _careers_note(setup, game_dir):
     return careercheck.play_notice(careercheck.saves_for(setup.emulator), game_dir)
 
 
+def starter_aside(ctl, emu):
+    """1.05.0 (G4): a Profile0 Overtime's starter wrote crashes NHL 19 at every start. Set it aside (kept in the app's
+    backups) so the game makes its own: '' or the words for the start (Play, a lobby). Never raises."""
+    try:
+        folder = careercheck.saves_for(emu)
+        if not folder or not starter.is_starter(folder):
+            return ''
+        dest = starter.set_aside(folder, paths.app_dir('backups', 'starter'))
+    except Exception as err:    # noqa: BLE001 (a repair try; Play goes on)
+        jobs.log_block(err, 'Starter profile set aside before Play')
+        return ''
+    ctl.host.log(f'Starter profile set aside: {dest}')
+    return ('Your NHL 19 profile was the starter one Overtime made, which crashes the game at the start. It is set '
+            'aside (kept in Overtime\'s backups): NHL 19 asks its first-start questions once and makes its own. Then '
+            'load your roster once in the game\'s roster menu; your roster saves are as they were.')
+
+
 def start(setup):
     """Start shadPS4 with NHL 19 (launch.start) and watch its log a few minutes (SetupController._watch_play). The
     server of Setup's field and the network keys go in first (refresh_network)."""
@@ -1225,7 +1242,8 @@ def start(setup):
     try:
         if _refresh_before_start(setup) == 'written':
             ctl.changed('setup', 'patch')
-        note = _careers_note(setup, game_dir)   # before the game starts; a hint, never a block
+        aside = starter_aside(ctl, emu)         # before the game reads the profile
+        note = ' '.join(x for x in (aside, _careers_note(setup, game_dir)) if x)   # a hint, never a block
         proc = launch.start(emu, game_dir)
     except launch.LaunchError as err:
         ctl.say(str(err), 'bad')

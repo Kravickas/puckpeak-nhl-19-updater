@@ -234,7 +234,7 @@ def test_bringing_in_the_open_saves_game_moves_takes_its_file_as_the_base(c, mon
     c.parts['trade'] = t
     game_saves_it(c)
     now = savegame.fingerprint(c.sources[0].path)
-    c.session.bulk = lambda label, work: (types.SimpleNamespace(tab=None, team=None), None)
+    c.session.bulk = lambda label, work: (types.SimpleNamespace(tab=None, team=None), types.SimpleNamespace(moves=()))
     monkeypatch.setattr(t, '_lines_waiting', lambda s, teams: None)
     t.importing = {'folder': FOLDER, 'error': '', 'problems': [], 'print': now, 'on': {7: True},
                    'cmp': types.SimpleNamespace(different=False, moves=[(7, 'A', 'B', 1, 2)])}

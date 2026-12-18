@@ -66,10 +66,13 @@ SCREEN = re.compile(r'open: path = (\S+)\.lreq\s')      # a UI screen the game o
 MODES = (('beapro', 'Be a Pro'), ('beagm', 'Franchise'), ('season', 'Season'), ('threeonthree', 'Threes'))
 # what a crash was from its exit code when the log names nothing (Windows NTSTATUS; Linux/macOS: -signal or 128+signal)
 NT_KINDS = {0xC0000005: 'memory error', 0xC0000409: 'emulator stopped itself', 0x80000003: 'emulator check failed',
-            0xC000001D: 'bad instruction', 0xCFFFFFFF: 'stopped responding'}
+            0xC000001D: 'bad instruction', 0xCFFFFFFF: 'stopped responding', 0xC0000094: 'divide by zero'}
 SIGNAL_KINDS = {11: 'memory error', 6: 'emulator stopped itself', 5: 'emulator check failed', 4: 'bad instruction'}
 # what a crash was, in words, from its line or the end lines (Linux: "Unhandled access violation" is <Critical>)
 KINDS = ((re.compile(r'Shader binary info not found'), 'shader error'),
+         # 1.05 (docs/notes/emu-7109-regressions.md): Windows could not commit the game's memory (page file too small)
+         (re.compile(r'paging file is too small'), 'page file too small'),
+         (re.compile(r'Unhandled Exception code 0x[cC]0000094'), 'divide by zero'),
          (re.compile(r'Device lost'), 'graphics device lost'),
          # 1.04 G2: the emulator's Vulkan checks (device lost without its own line, a failed Vulkan call)
          (re.compile(r'(?:vk_\w+|texture_cache)\.(?:cpp|h):\d+ \w+: Assertion Failed'), 'graphics error'),
@@ -292,6 +295,9 @@ def crash_kind(log_text, exit_code=None):
     if not crashed(log_text, code):
         return ''
     line, end = _end(log_text) if code != 0 else ('', '')
+    at = DUMP_AT.search(end) if line else None
+    if at and driver_module(at.group('at')):
+        return 'graphics driver crash'
     for pattern, words in KINDS if line else ():
         if pattern.search(end):
             return words
@@ -381,6 +387,18 @@ def log_facts(log_text, exit_code=None):
     if out['crash_kind'] == 'memory error' and dmem_short(text):
         out['crash_kind'] = 'resolution without its memory'
     return out
+
+
+# 1.05 (docs/notes/rx580-div0-startup.md): the 1.05 emulator names the host module a crash is in; a GPU driver's
+# own DLL there means the driver crashed (RX 580 2048SP, 2023 AMD driver: divide by zero building shaders)
+DRIVERS = re.compile(r'^(amdvlk64|amdxc64|nvoglv64|nvgpucomp64|nvwgf2umx|igvk64|igc64|igxelpicd64|ig\w*icd64|vulkan-1)'
+                     r'\.dll\+', re.I)
+
+
+def driver_module(crash_at):
+    """The GPU driver DLL a crash dump's 'at' names ('amdvlk64.dll'), or ''."""
+    m = DRIVERS.match((crash_at or '').strip())
+    return m.group(1).lower() + '.dll' if m else ''
 
 
 def dmem_short(log_text):

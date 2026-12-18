@@ -96,11 +96,26 @@ TRUSTED_EXES = {'fe88293d67e4e9ab6d0799ac6dcff84644def7806ff0d03b028967cbfdf0e99
                 # OVERTIME_ENABLE_DLSSG; FG off runs as 85c998cb: docs/notes/frame-generation.md). cpu_patches, the
                 # linker and memory_patcher untouched by the frame generation commits
                 '11675978e2e2ff650f656166dd865a35bc48c2a9d7889690e8dd339c26ddc04f':
-                    'Overtime Native v3 speed + frame generation a2ed4804 (v3 bf8d94851)'}
+                    'Overtime Native v3 speed + frame generation a2ed4804 (v3 bf8d94851)',
+                # 2026-12-15, pack 7109e0d2 (served from 17:58 UTC, no pair run: owner's go): a2ed4804 + the collector
+                # fix 28ee7ac01 (online-match SearchBinaryInfo crash) + the crash dump and flushed log f9f5f9e34 (texture
+                # cache, exception handler and logging only: cpu_patches, linker, memory_patcher untouched)
+                'edf5e543e6b5a483d22de3f0a1f1ed16741942f0ca723a265795a10b45fed591':
+                    'Overtime Native v3 crash dump f9f5f9e34 (v3 a2ed4804)',
+                # 1.05.0 (fork branch overtime-native-v3-105, d2224b4c4): a2ed4804 + the crash dump and flushed log, fatal
+                # codes named with their module, the collector writing back around shader code (G1, without 7109e0d2's
+                # texture refusal) and the closed-gamepad guard. cpu_patches, linker, memory_patcher: git diff
+                # a2ed4804e none
+                '96c60a9d40530d5918ce3b8be617f19783be8153c6be91d675a5cb86aa237bff':
+                    'Overtime Native v3 1.05 d2224b4c4 (v3 a2ed4804)'}
 # The default builds: Overtime Native v3 on Windows from 0.99.0 (owner 2026-11-21; the speed build 85c998cb is the one
 # that shipped, 5f1d5989 was never uploaded; v2 from 2026-11-16, v1 from 0.92.0), v2 on Linux and macOS. Since 0.99.0 the
 # exe's sha is not in the tag: a lobby plays the build the player chose.
-ONLINE_EXES = {'11675978e2e2ff650f656166dd865a35bc48c2a9d7889690e8dd339c26ddc04f':
+ONLINE_EXES = {'96c60a9d40530d5918ce3b8be617f19783be8153c6be91d675a5cb86aa237bff':
+               'Overtime Native v3 1.05 d2224b4c4 (v3 a2ed4804)',
+               'edf5e543e6b5a483d22de3f0a1f1ed16741942f0ca723a265795a10b45fed591':
+               'Overtime Native v3 crash dump f9f5f9e34 (v3 a2ed4804)',
+               '11675978e2e2ff650f656166dd865a35bc48c2a9d7889690e8dd339c26ddc04f':
                'Overtime Native v3 speed + frame generation a2ed4804 (v3 bf8d94851)',
                '85c998cb5f160137cb4586219f1a0b2399920b5f7df26ff5468222c85313cebe':
                'Overtime Native v3 speed bf8d94851 (v3 5768473ca)',

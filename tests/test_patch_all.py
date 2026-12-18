@@ -150,8 +150,20 @@ def test_unsaved_edits_ask_first(one):
     assert c.shell.asking['title'] == 'Your edits are not saved'
 
 
+def test_the_starter_is_retired_no_switch_and_no_write(one, monkeypatch):
+    c, host, fakes, patched = one       # 1.05.0 G4: NHL 19 crashes on a starter profile
+    open_roster(c, fakes, 'RosterCustom0')
+    os.makedirs(c.save_dir, exist_ok=True)
+    assert host.snap('patchall')['starter'] == {'show': False, 'on': False}
+    c.parts['patchall'].starter_on = True      # a 0.97 to 1.04 pref left on
+    monkeypatch.setattr(starter, 'write', lambda *a, **k: pytest.fail('wrote a starter profile'))
+    c.calls['patch_all']()
+    assert fakes.order == ['update saved', 'patch']
+
+
 def test_the_starter_profile_goes_in_between_with_the_saved_roster(one, monkeypatch):
     c, host, fakes, patched = one
+    monkeypatch.setattr(PA, 'STARTER_WRITES', True)     # the code path, kept should it come back
     open_roster(c, fakes, 'RosterCustom0')
     os.makedirs(c.save_dir, exist_ok=True)
     assert host.snap('patchall')['starter'] == {'show': True, 'on': False}
@@ -168,6 +180,7 @@ def test_the_starter_profile_goes_in_between_with_the_saved_roster(one, monkeypa
 
 def test_the_starter_profile_never_writes_over_one(one, monkeypatch):
     c, host, fakes, patched = one
+    monkeypatch.setattr(PA, 'STARTER_WRITES', True)
     os.makedirs(os.path.join(c.save_dir, starter.PROFILE))
     assert host.snap('patchall')['starter']['show'] is False
     PA_ctl = c.parts['patchall']
@@ -179,6 +192,7 @@ def test_the_starter_profile_never_writes_over_one(one, monkeypatch):
 
 def test_a_starter_error_still_patches(one, monkeypatch):
     c, host, fakes, patched = one
+    monkeypatch.setattr(PA, 'STARTER_WRITES', True)
     os.makedirs(c.save_dir, exist_ok=True)
     c.parts['patchall'].starter_on = True
 

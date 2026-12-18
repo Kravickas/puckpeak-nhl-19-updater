@@ -33,6 +33,7 @@ class Change:
     tab: str = None     # the tab's label ('Roster', 'Lines', ...)
     team: int = None    # the rail id of the team it belongs to (None: no one team, e.g. the update)
     moved: tuple = ()   # game_ids a Move / trade change moved (trade_ctl: Bring in game moves keeps these the app's)
+    moves: tuple = ()   # ((game_id, from team, to team),) of a Move / trade change: My edits keeps them (1.05 B3)
 
 
 def clean(s):

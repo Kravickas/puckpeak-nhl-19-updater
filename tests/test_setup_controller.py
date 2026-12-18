@@ -2127,3 +2127,22 @@ def test_the_version_tile_names_the_update_folder_too(sc, tmp_path):
     base = _game(tmp_path, 'NHL 19', app_ver='01.00')
     sc.folder_set('game', str(base))
     assert 'eboot.bin in the extracted update 1.60 folder' in sc.ctl.said[-1][0]
+
+
+def test_start_sets_a_starter_profile_aside_and_says_so(sc, monkeypatch):
+    """1.05.0 G4: NHL 19 crashes at every start on the starter profile; Play moves it to the backups first."""
+    from overtime_roster.app import careercheck, patch_ctl, paths, starter
+    save = sc.world['user'] / 'savedata'
+    save.mkdir(parents=True, exist_ok=True)
+    starter.write(str(save))
+    monkeypatch.setattr(careercheck, 'saves_for', lambda emu: str(save))
+    backups = sc.world['user'] / 'bk'
+    monkeypatch.setattr(paths, 'app_dir', lambda *parts: str(backups.joinpath(*parts)))
+    monkeypatch.setattr(launch, 'start', lambda emu_exe, game_dir: types.SimpleNamespace(pid=7, poll=lambda: 0))
+    monkeypatch.setattr(sc, '_watch_play', lambda emu_exe, proc: None)
+    sc.setup_refresh()
+    assert patch_ctl.start(sc) == {'ok': True}
+    assert starter.missing(str(save)) and len(os.listdir(backups / 'backups' / 'starter')) == 1
+    assert any('starter one Overtime made' in text and tone == 'caution' for text, tone in sc.ctl.said)
+    assert patch_ctl.start(sc) == {'ok': True}      # the next start: nothing more to move
+    assert len(os.listdir(backups / 'backups' / 'starter')) == 1

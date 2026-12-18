@@ -244,3 +244,51 @@ def test_pack_game_matches_the_packing_of_savefile():
     raw = b'{"x":1}' * 5000 + b'\x00\x01' * 3
     assert savefile.unpack(savefile.pack_game(raw)) == raw
     assert len(savefile.pack_game(raw)) < len(savefile.pack(raw))   # compressed, not stored blocks
+
+
+# --- 1.05.0 G4: a starter profile crashes NHL 19; Play sets it aside -------------------------------------------------
+def _game_like(save, tail_len=4096):
+    """A Profile0 shaped like the game's own: the same JSON, then a tail with sections (not blank_tail())."""
+    folder = save / starter.PROFILE
+    folder.mkdir(parents=True)
+    tail = struct.pack('<II', 1, 6) + bytes(range(256)) * (tail_len // 256)
+    index, data = starter.container(tail=tail)
+    (folder / 'INDEX').write_bytes(index)
+    (folder / 'DATA').write_bytes(data)
+
+
+def test_is_starter_finds_the_starter_only(tmp_path):
+    save = tmp_path / 'savedata'
+    save.mkdir()
+    assert starter.is_starter(str(save)) is False               # no profile
+    starter.write(str(save))
+    assert starter.is_starter(str(save)) is True
+    other = tmp_path / 'other'
+    _game_like(other)
+    assert starter.is_starter(str(other)) is False
+    broken = tmp_path / 'broken'
+    (broken / starter.PROFILE).mkdir(parents=True)
+    (broken / starter.PROFILE / 'INDEX').write_bytes(b'junk')
+    (broken / starter.PROFILE / 'DATA').write_bytes(b'junk')
+    assert starter.is_starter(str(broken)) is False             # unreadable: left alone
+
+
+def test_json_only_starter_is_found_too(tmp_path):
+    save = tmp_path / 'savedata'
+    folder = save / starter.PROFILE
+    folder.mkdir(parents=True)
+    index, data = starter.container(tail=b'')
+    (folder / 'INDEX').write_bytes(index)
+    (folder / 'DATA').write_bytes(data)
+    assert starter.is_starter(str(save)) is True
+
+
+def test_set_aside_moves_the_folder_whole_and_deletes_nothing(tmp_path):
+    save, backups = tmp_path / 'savedata', tmp_path / 'backups'
+    save.mkdir()
+    (save / 'RosterCustom0').mkdir()
+    path = starter.write(str(save))
+    files = sorted(os.listdir(path))
+    dest = starter.set_aside(str(save), str(backups))
+    assert sorted(os.listdir(save)) == ['RosterCustom0'] and starter.missing(str(save))
+    assert os.path.dirname(dest) == str(backups) and dest.endswith('-Profile0') and sorted(os.listdir(dest)) == files

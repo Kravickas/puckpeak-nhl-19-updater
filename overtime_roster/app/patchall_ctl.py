@@ -26,6 +26,7 @@ from . import install, matchsetup, patch_ctl, starter
 from .registry import Part
 
 ROSTER_FOLDER = re.compile(r'Roster(Custom|Download)(\d+)')     # a roster save folder: the profile's type + slot
+STARTER_WRITES = False  # 1.05.0: the starter profile is retired (starter.py); the switch no longer shows
 PREF = 'patch_tab'      # prefs: {'update': bool (the Roster update group), 'starter': bool (Skip the first-run setup)}
 
 
@@ -150,8 +151,8 @@ class PatchAllCtl(Part):
     def _starter(self, folder):
         """Skip the first-run setup: a new Profile0 for player 1 when there is none (never over one)."""
         c = self.ctl
-        if not self.starter_on or not c.save_dir:
-            return None
+        if not STARTER_WRITES or not self.starter_on or not c.save_dir:
+            return None         # 1.05.0: retired, NHL 19 crashes on a starter profile (starter.py)
         try:
             if not starter.missing(c.save_dir):
                 return None
@@ -165,6 +166,8 @@ class PatchAllCtl(Part):
 
     def _starter_shows(self):
         c = self.ctl
+        if not STARTER_WRITES:
+            return False
         try:
             return bool(c.save_dir) and starter.missing(c.save_dir)
         except Exception:           # noqa: BLE001 - no save folder to look at: the switch does not show

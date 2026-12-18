@@ -472,6 +472,7 @@ class SetupController(Part):
                 'overlay': overlay.status(follow or game_dir) if game and game['ok'] else None,
                 'network': gamesetup.network_settings(user) if user else {},
                 'users': users, 'log': log, 'users_time': users_time,
+                'commit': gamesetup.commit_gb(), 'dmem': emusettings.dmem(user) if user else 0,
                 'pad': gamesetup.pad_warning(log, (gamesetup.shadnet_player(user) or {}).get('user_id')) if user else '',
                 'firewall': firewall, 'host': host, 'server': answers,
                 'running': overlay.emulator_running(),
@@ -887,7 +888,9 @@ class SetupController(Part):
                   f'Extracting {what}... {round(part * 100)} % of {_gigabytes(total)}', 'info', part)
 
         def work():
-            use, kind, game = pkginstall.install(path, game_dir, progress)
+            # 1.05 B2: the update PKG picked first, the game PKG beside it: the game goes in first, then this update
+            first = pkginstall.game_beside(path, game_dir)
+            use, kind, game = pkginstall.install(first or path, game_dir, progress)
             c.set_game_dir(use, job=True)  # this job holds the busy flag
             picked, auto = game.get('app_ver'), None
             if kind == pkginstall.BASE and not game.get('ok'):
@@ -2910,8 +2913,11 @@ class SetupController(Part):
                         "Your shadPS4 and its saves stay as they are.")
         theirs = boost.custom(emu)      # 1.02 C8
         note = " Not an Overtime build: crashes on it may be the build's own." if theirs else ''
-        return tile('emulator', build['version'], 'good',
-                    f"Found shadPS4 {build['version']} ({build['branch']}, {build['rev'][:7]}).{note}")
+        driver = ' '.join(w for w in (gamesetup.driver_warning(f.get('log')),          # 1.05: warn, never stop Play
+                                      gamesetup.pagefile_warning(f.get('commit'), f.get('dmem') or 0)) if w)
+        return tile('emulator', build['version'], 'caution' if driver else 'good',
+                    f"Found shadPS4 {build['version']} ({build['branch']}, {build['rev'][:7]}).{note}"
+                    + (f' {driver}' if driver else ''))
 
     def _game_tile(self, f, tile):
         game = f.get('game') or {}

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from overtime_core import durable, gamefiles, net, overlay, sfo, xmlpatch
+from overtime_core import crossvendor, durable, gamefiles, net, overlay, sfo, xmlpatch
 
 from . import paths
 
@@ -638,9 +638,28 @@ def read_game(game_dir):
         info['problem'] = (f"only NHL 19's update files are in {base}, not the game itself (databigs\\inxp_10.big and "
                            "the other game archives are missing). Press Find game and pick eboot.bin in the game's own "
                            "folder: the update moves beside it")
+    elif _data_not_160(game_dir):
+        info['problem'] = _data_not_160(game_dir)
     else:
         info['ok'] = True
     return info
+
+
+def _data_not_160(game_dir):
+    """Why a game whose param.sfo says 1.60 is not 1.60 underneath, or ''. 1.05 (docs/notes/emu-7109-regressions.md):
+    5 crash reports (2026-12-16) from a game whose data files read NHL19_1.00 (versioninfo.ini) with an eboot.bin no
+    1.60 dump has: the 1.60 patch lands on other code there and the game crashes at its first patched spot
+    (eboot+0x28ec8f2, the 60 FPS replays block). Both must hold, so a 1.60 game with an older ini left in is not
+    stopped. The eboot is hashed only when the ini is not 1.60."""
+    _region, value = online_version(game_dir, mods=False)
+    m = re.fullmatch(r'NHL19_(\d+\.\d+)', value or '')
+    if not m or m.group(1) == APP_VER.lstrip('0'):
+        return ''
+    if (eboot_sha(game_dir) or '').lower() in crossvendor.EBOOT_SHA256:
+        return ''
+    return (f"NHL 19's data files are version {m.group(1)}, and its eboot.bin is not the 1.60 one, although its "
+            f"param.sfo says {APP_VER.lstrip('0')}: the 1.60 update went in only in part. Overtime's patches are made "
+            "for 1.60 and crash this game at start. Install update 1.60 again from its PKG with Find game")
 
 
 def find_games(user_dir, extra=()):
@@ -847,7 +866,73 @@ def shadnet_log(user_dir):
                disabled_globally=b'shadNet disabled globally' in head)
     pads, opened = [int(m.group(1)) for m in _PADS.finditer(head)], _PAD_OPEN.search(head)
     out.update(pads=max(pads) if pads else None, pad_user=int(opened.group(1)) if opened else None)
+    gpu, driver = _GPU_MODEL.search(head), _AMD_DRIVER.search(head)
+    out.update(gpu=gpu.group(1).decode('ascii', 'replace').strip()[:60] if gpu else '',
+               amd_driver=tuple(int(x) for x in driver.groups()) if driver else None)
     return out
+
+
+# 1.05 (docs/notes/rx580-div0-startup.md): an RX 580 2048SP on AMD's Vulkan driver 2.0.279 (2023) crashed NHL 19 at
+# every start (divide by zero while the emulator built its first shaders); the driver current in 2026 is 2.0.3xx
+_GPU_MODEL = re.compile(rb'GPU_Model: ([^\r\n]{1,80})')
+_AMD_DRIVER = re.compile(rb'GPU_Vulkan_Driver: AMD proprietary driver (\d+)\.(\d+)\.(\d+)')
+OLD_AMD_DRIVER = (2, 0, 300)
+
+
+def driver_warning(log):
+    """One sentence when shadPS4's last run (shadnet_log) used an AMD Vulkan driver older than OLD_AMD_DRIVER; ''
+    otherwise. A warning only: Play is never stopped for it."""
+    got = (log or {}).get('amd_driver')
+    if not got or tuple(got) >= OLD_AMD_DRIVER:
+        return ''
+    gpu = (log or {}).get('gpu') or 'your AMD card'
+    rebadged = (' A "2048SP" card is a rebadged one: if AMD\'s installer refuses it, use a driver package made for it.'
+                if '2048SP' in gpu else '')
+    return (f"{gpu} ran on an old AMD driver (Vulkan {'.'.join(map(str, got))}). Old AMD drivers can crash NHL 19 at "
+            f"start: install the newest driver for your card from amd.com.{rebadged}")
+
+
+def commit_gb():
+    """(commit limit, commit available) of this PC in GB (RAM plus page file, as Windows counts it), or None (not
+    Windows, or the call failed). Never raises."""
+    if os.name != 'nt':
+        return None
+    try:
+        import ctypes   # noqa: PLC0415
+
+        class Status(ctypes.Structure):
+            _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong), ('total', ctypes.c_ulonglong),
+                        ('avail', ctypes.c_ulonglong), ('page_total', ctypes.c_ulonglong),
+                        ('page_avail', ctypes.c_ulonglong), ('virt_total', ctypes.c_ulonglong),
+                        ('virt_avail', ctypes.c_ulonglong), ('ext', ctypes.c_ulonglong)]
+        st = Status()
+        st.length = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return None
+        return round(st.page_total / 2 ** 30, 1), round(st.page_avail / 2 ** 30, 1)
+    except Exception:   # noqa: BLE001 (a look must never stop the window)
+        return None
+
+
+# 1.05 (docs/notes/emu-7109-regressions.md): shadPS4 commits the game's memory at start (about 8 GB of direct memory
+# plus Additional DMem, and the emulator itself); "The paging file is too small" crashed a 16 GB PC with a small page
+# file (report pjkelycxqs). GB the game needs beside Additional DMem, with room for Windows and the app.
+GAME_COMMIT_GB = 12.0
+
+
+def pagefile_warning(commit, dmem_mb=0):
+    """One sentence when the PC's commit limit (commit_gb) is too small for NHL 19 with `dmem_mb` Additional DMem; ''
+    otherwise. A warning only: Play is never stopped for it."""
+    if not commit:
+        return ''
+    limit = commit[0]
+    need = GAME_COMMIT_GB + max(dmem_mb or 0, 0) / 1024
+    if limit >= need:
+        return ''
+    return (f"Windows can hand out only {limit:g} GB of memory (RAM plus page file) and NHL 19 needs about "
+            f"{need:.0f} GB, so it may close at start with \"The paging file is too small\". Let Windows size the "
+            "page file: Advanced system settings, Performance Settings, Advanced, Virtual memory, System managed size."
+            + (' Or lower Additional DMem.' if dmem_mb else ''))
 
 
 def pad_warning(log, user_id):

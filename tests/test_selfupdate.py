@@ -103,22 +103,23 @@ def test_beta_versions_sort_before_their_release():
 def test_v0_50_0_is_offered_to_every_beta_and_0_10_0():
     from overtime_roster import VERSION
     v = selfupdate.parse_version(VERSION)
-    assert str(v) == '1.4.0' and VERSION == '1.04.0'    # v1.04.0: the padded minor reads as 4
-    assert v == selfupdate.parse_version('v1.04.0') == (1, 4, 0)
+    assert str(v) == '1.5.0' and VERSION == '1.05.0'    # v1.05.0: the padded minor reads as 5
+    assert v == selfupdate.parse_version('v1.05.0') == (1, 5, 0)
+    assert v > selfupdate.parse_version('1.04.0')
     assert v > selfupdate.parse_version('1.03.4') and v > selfupdate.parse_version('1.03.0') and v > selfupdate.parse_version('1.03.1') and v > selfupdate.parse_version('1.03.2') and v > selfupdate.parse_version('1.03.3')
     assert v > selfupdate.parse_version('1.00.0') and v > selfupdate.parse_version('1.00.1') and v > selfupdate.parse_version('1.01.0')
     assert v > selfupdate.parse_version('1.02.0') and v > selfupdate.parse_version('1.02.1')
     assert v > selfupdate.parse_version('0.1.0-beta4') and v > selfupdate.parse_version('0.1.0')
-    assert v > selfupdate.parse_version('0.1.0-beta3') and v > selfupdate.parse_version('0.20.0') and v > selfupdate.parse_version('0.80.0') and v > selfupdate.parse_version('0.80.1') and v > selfupdate.parse_version('0.81.0') and v > selfupdate.parse_version('0.82.0') and v > selfupdate.parse_version('0.83.0') and v > selfupdate.parse_version('0.90.0') and v > selfupdate.parse_version('0.90.1') and v > selfupdate.parse_version('0.90.2') and v > selfupdate.parse_version('0.91.0') and v > selfupdate.parse_version('0.91.1') and v > selfupdate.parse_version('0.92.0') and v > selfupdate.parse_version('0.93.0') and v > selfupdate.parse_version('0.94.0') and v > selfupdate.parse_version('0.95.0') and v > selfupdate.parse_version('0.95.1') and v > selfupdate.parse_version('0.96.0') and v > selfupdate.parse_version('0.97.0') and v > selfupdate.parse_version('0.98.0') and v > selfupdate.parse_version('0.99.0') and v > selfupdate.parse_version('0.99.1') and v > selfupdate.parse_version('0.99.2') and v < selfupdate.parse_version('1.4.1') and v < selfupdate.parse_version('1.05.0')
+    assert v > selfupdate.parse_version('0.1.0-beta3') and v > selfupdate.parse_version('0.20.0') and v > selfupdate.parse_version('0.80.0') and v > selfupdate.parse_version('0.80.1') and v > selfupdate.parse_version('0.81.0') and v > selfupdate.parse_version('0.82.0') and v > selfupdate.parse_version('0.83.0') and v > selfupdate.parse_version('0.90.0') and v > selfupdate.parse_version('0.90.1') and v > selfupdate.parse_version('0.90.2') and v > selfupdate.parse_version('0.91.0') and v > selfupdate.parse_version('0.91.1') and v > selfupdate.parse_version('0.92.0') and v > selfupdate.parse_version('0.93.0') and v > selfupdate.parse_version('0.94.0') and v > selfupdate.parse_version('0.95.0') and v > selfupdate.parse_version('0.95.1') and v > selfupdate.parse_version('0.96.0') and v > selfupdate.parse_version('0.97.0') and v > selfupdate.parse_version('0.98.0') and v > selfupdate.parse_version('0.99.0') and v > selfupdate.parse_version('0.99.1') and v > selfupdate.parse_version('0.99.2') and v < selfupdate.parse_version('1.5.1') and v < selfupdate.parse_version('1.06.0')
     url = 'https://ot.puckpeak.com/app/latest.json'
     pages = {url: json.dumps({'version': VERSION, 'exe': 'OvertimeNHL19.exe'}),
              'https://ot.puckpeak.com/app/SHA256SUMS.txt': f"{'ab' * 32}  OvertimeNHL19.exe"}
     r = selfupdate.latest('0.1.0-beta4', url, pages.__getitem__, selfupdate.EXE_ASSET)
-    assert r is not None and r.text == '1.04.0'
-    assert selfupdate.latest('0.20.0', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.04.0'
-    # the players on 0.99.2 to 1.03.4 (the newest on /app before 1.04.0) get 1.04.0
-    for old in ('0.99.2', '1.00.0', '1.01.0', '1.02.0', '1.03.0', '1.03.1', '1.03.2', '1.03.3', '1.03.4'):
-        assert selfupdate.latest(old, url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.04.0'
+    assert r is not None and r.text == '1.05.0'
+    assert selfupdate.latest('0.20.0', url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.05.0'
+    # the players on 0.99.2 to 1.04.0 (the newest on /app before 1.05.0) get 1.05.0
+    for old in ('0.99.2', '1.00.0', '1.01.0', '1.02.0', '1.03.0', '1.03.1', '1.03.2', '1.03.3', '1.03.4', '1.04.0'):
+        assert selfupdate.latest(old, url, pages.__getitem__, selfupdate.EXE_ASSET).text == '1.05.0'
     assert selfupdate.latest(VERSION, url, pages.__getitem__, selfupdate.EXE_ASSET) is None
 
 

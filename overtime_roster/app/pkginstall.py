@@ -154,6 +154,42 @@ def find_update(pkg, title):
     return found, others
 
 
+def game_beside(pkg, game_dir=None):
+    """1.05 B2: the update PKG picked first, with no NHL 19 installed yet (`game_dir` holds none, and no game from a PKG
+    beside it): the game PKG of the same title in its folder (CATEGORY gd, a version below the update's, so not the
+    update labelled as a game), top level only. install() takes that one first and add_update then finds the picked
+    update beside it. None otherwise (not an update PKG, a game already there, no game PKG beside it)."""
+    pkg = os.path.abspath(pkg)
+    try:
+        values = sfo_of(pkg)
+    except PkgError:
+        return None
+    title = values.get('TITLE_ID')
+    if values.get('CATEGORY') != PATCH or title not in gamesetup.TITLE_IDS:
+        return None
+    game = gamesetup.read_game(game_dir) if game_dir else None
+    if (game and game.get('title_id') in gamesetup.TITLE_IDS) or _game_there(title, None, os.path.dirname(pkg))[0]:
+        return None
+    folder = os.path.dirname(pkg)
+    try:
+        names = sorted(os.listdir(folder), key=str.lower)
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(folder, name)
+        if not name.lower().endswith('.pkg') or os.path.normcase(path) == os.path.normcase(pkg) or \
+                not os.path.isfile(path):
+            continue
+        try:
+            other = sfo_of(path)
+        except PkgError:
+            continue
+        if (other.get('TITLE_ID') == title and other.get('CATEGORY') == 'gd'
+                and (other.get('APP_VER') or '') < (values.get('APP_VER') or '')):
+            return path
+    return None
+
+
 # --- the tool ---------------------------------------------------------------------------------------------------------
 def tool_dir():
     return paths.app_dir('pkgtool')

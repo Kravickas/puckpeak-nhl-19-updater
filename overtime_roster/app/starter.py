@@ -1,5 +1,11 @@
 """The starter profile: a brand-new NHL 19 `Profile0` for a player who never started the game (plan section B).
 
+RETIRED in 1.05.0: NHL 19 crashes at every start on a starter profile (report group G4, eboot+0x39511be from
+0x1813674; lab run with a player's starter profile, docs/release/v1.05.0-crashes.md). Its empty
+`Hospitality.UserHospitalityList` leaves the profile loader (0x1812900) with a null map, and its blank binary tail
+lacks the six sections the game writes. Patch no longer writes it; `is_starter` finds one already written and
+`set_aside` moves it out of the save folder (kept in the app's backups) so NHL 19 makes its own on the next start.
+
 A save with `MiscFlags.IsFirstBoot` 0 skips the game's first-run onboarding (`pressstart.lua`: `OnGetUserProfileMiscCallback`
 enters the normal boot only when the flag is present and 0; absent or other values run the first boot).
 
@@ -14,8 +20,10 @@ Layout of the save (facts in docs/notes/starter-profile.md):
   Profile0          u8 1 + LZ4 frame of (JSON text, padded with NUL to a multiple of 4, binary tail) + u32 size
   sce_sys/param.sfo savegame.default_sfo, with DETAIL 'Profile Save' and ACCOUNT_ID zero
 """
+import datetime
 import json
 import os
+import shutil
 import struct
 import time
 
@@ -191,6 +199,36 @@ def starter_sfo():
 def missing(save_dir):
     """True when player 1's save folder (the CUSA11126 savedata folder, paths.default_save_dir) has no Profile0."""
     return not os.path.exists(os.path.join(save_dir, PROFILE))
+
+
+def _tail(raw):
+    """The binary tail of an unpacked profile: the bytes after its JSON and the JSON's NUL padding."""
+    end = json.JSONDecoder().raw_decode(raw.split(b'\0', 1)[0].decode('latin-1'))[1]    # the JSON is ASCII
+    return raw[end + (-end % 4):]
+
+
+def is_starter(save_dir):
+    """True when player 1's Profile0 is one the starter wrote (its tail is blank_tail() or nothing; the game's own
+    has six sections, about 200 KB and more). False for any other profile, or one that cannot be read."""
+    folder = os.path.join(save_dir, PROFILE)
+    try:
+        with open(os.path.join(folder, 'INDEX'), 'rb') as f:
+            index = f.read()
+        with open(os.path.join(folder, 'DATA'), 'rb') as f:
+            data = f.read()
+        entry = next(e for e in savefile.parse(index, data) if e.name == PROFILE)
+        return _tail(savefile.unpack(entry.payload)) in (blank_tail(), b'')
+    except (OSError, ValueError, StopIteration, UnicodeError):
+        return False
+
+
+def set_aside(save_dir, backups):
+    """Move player 1's Profile0 out of `save_dir` into `backups` (a new folder named by the time; nothing is deleted)
+    and return where it went."""
+    os.makedirs(backups, exist_ok=True)
+    dest = os.path.join(backups, datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + PROFILE)
+    shutil.move(os.path.join(save_dir, PROFILE), dest)
+    return dest
 
 
 def write(save_dir, roster=None):

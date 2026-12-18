@@ -39,6 +39,9 @@ const TIPS = {
   'graphics device lost': 'The graphics driver stopped the game. Update your GPU driver. If it happens again, turn DLSS 5 and frame generation off and pick a lower Resolution in Setup.',
   'graphics error': 'The graphics driver refused the game. Update your GPU driver. If it happens again, turn DLSS 5 and frame generation off and pick a lower Resolution in Setup.',
   'stopped responding': 'The emulator stopped responding and Windows closed it. If Windows says "not responding" at start, choose Wait: the first start can take a minute. If it freezes every time, update your GPU driver from NVIDIA, AMD or Intel; on a laptop, set shadPS4 to the dedicated GPU in Windows graphics settings.',
+  'graphics driver crash': 'Your graphics driver crashed inside its own code. Install the newest driver for your card from AMD, NVIDIA or Intel, then press Play again.',
+  'divide by zero': 'The game stopped on a calculation error, most often in an old graphics driver. Install the newest driver for your card from AMD, NVIDIA or Intel, then press Play again.',
+  'page file too small': 'Windows ran out of memory for the game: its page file is too small. In Windows, search "Advanced system settings", Performance Settings, Advanced, Virtual memory, and set "System managed size". Lower Additional DMem in Setup too.',
   'resolution without its memory': 'The game ran above 1080p without the extra memory that Resolution needs. Pick your Resolution again in Setup (it sets Additional DMem with it), or play at 1080p.',
 };
 

@@ -2157,6 +2157,7 @@ class MultiplayerCtl(Part):
             before = (gamesetup.shadnet_log(user) or {}).get('when')
             try:
                 self._phase('starting')
+                self._starter_aside(emu)
                 self.game_proc = None
                 self.game_proc = launch.start(emu, game_dir)
             except BaseException:
@@ -2180,6 +2181,12 @@ class MultiplayerCtl(Part):
         """The running NHL 19 is the one this app started hooked for this lobby in its mode (a Next round). Any other
         (started by hand, or for another lobby or mode) never had this lobby's hook: it is restarted with it."""
         return self.hooked is not None and self.hooked == self._hook_key()
+
+    def _starter_aside(self, emu):
+        """1.05.0 G4: a starter Profile0 crashes NHL 19 at the start; it is set aside first (patch_ctl.starter_aside)."""
+        words = patch_ctl.starter_aside(self.ctl, emu)
+        if words:
+            self.ctl.say(words, 'caution')
 
     def _restart_for_hook(self, note=None):
         self._phase('restarting', note or 'Restarting NHL 19 so it goes to %s by itself...' % self._game_name())
@@ -2266,6 +2273,7 @@ class MultiplayerCtl(Part):
                 overlay.set_menus(game_dir, self._hook_opts(rules, user))     # on the match view: the player's files stay
                 before = (gamesetup.shadnet_log(user) or {}).get('when')
                 self._phase('starting')
+                self._starter_aside(emu)
                 self.game_proc = None
                 self.game_proc = launch.start(emu, game_dir, patch_file=got['patch'], exe=exe)
             self.hooked = self._hook_key()

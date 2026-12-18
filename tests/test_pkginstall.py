@@ -482,3 +482,22 @@ def test_a_game_pkg_is_still_refused_and_says_what_it_carries(home, monkeypatch,
     with pytest.raises(pkginstall.PkgError, match=r'the game itself \(it says version 01\.(60|00), 0\.0 GB\)'):
         _install(pkg, games / 'NHL 19', LabelledTool())
     assert sorted(os.listdir(games)) == ['NHL 19']
+
+
+def test_an_update_picked_first_finds_its_game_pkg_beside_it(tmp_path):
+    """1.05 B2: Find game > the update PKG with no game installed yet: the game PKG in the same folder goes in first
+    (and add_update brings the picked update after it)."""
+    dl = tmp_path / 'dl'
+    dl.mkdir()
+    update = _full_pkg(dl / 'NHL.19.Update.v1.60.PS4.pkg')
+    assert pkginstall.game_beside(str(update)) is None                   # no game PKG there yet
+    _full_pkg(dl / 'a-labelled.pkg', category='gd', app_ver='01.60')     # the update labelled as a game: not it
+    _full_pkg(dl / 'b-us.pkg', title='CUSA11116', category='gd', app_ver='01.00')   # the other region's game
+    game = _full_pkg(dl / 'NHL.19.PS4.pkg', category='gd', app_ver='01.00')
+    assert pkginstall.game_beside(str(update)) == str(game)
+    assert pkginstall.game_beside(str(game)) is None                     # a game PKG picked: as before
+    installed = tmp_path / 'games' / 'CUSA11126'
+    _game_files(installed, '01.00')
+    assert pkginstall.game_beside(str(update), str(installed)) is None   # a game is there: the update goes beside it
+    _game_files(dl / 'CUSA11126', '01.00')
+    assert pkginstall.game_beside(str(update)) is None                   # the game PKG went in here before

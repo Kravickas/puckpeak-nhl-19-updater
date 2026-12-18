@@ -166,6 +166,10 @@ class RosterCtl(Part):
         # only the edits not kept yet: one kept before keeps its value (an update since may have refused it)
         myedits.record(data, s, clock, [it for it in live if id(it['ch']) not in kept_before])
         myedits.follow_made(data, s, clock)     # a made player moved since (Move / trade): his club now
+        for ch in written:                      # 1.05 B3: Move / trade and game moves, kept for the next update
+            if ch.moves:
+                myedits.record_moves(data, s, clock, ch.moves)
+        myedits.follow_moves(data, s, clock)    # a kept move taken back, or moved on since
         for team, slots, letters in self.ctl.parts['lines'].kept_of(ids):
             myedits.record_lines(data, s, clock, team, slots, letters)
         self.ctl.parts['leaguemaker'].keep(data, ids)

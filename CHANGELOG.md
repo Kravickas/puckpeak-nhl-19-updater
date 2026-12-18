@@ -2,6 +2,53 @@
 
 What changed in each version, for players.
 
+## 1.05.0 (2026-12-18)
+
+Crash fixes and a new emulator build. Windows only, as 1.04.0: the Linux AppImage and the Mac dmg stay 1.00.0.
+Your next Play downloads the 1.05 emulator build by itself.
+
+### Fixed
+
+- **NHL 19 crashed at every start for some players.** If you once turned on "Skip the first-run setup" on the Patch
+  tab, the profile it made could crash the game while loading. We reproduced it with a player's profile. Play now
+  moves that profile into Overtime's backups first, so NHL 19 asks its first-start questions once and makes its own
+  profile. Then load your roster once in the game's roster menu: your roster saves and careers are not touched,
+  only the game's choice of roster is reset. The switch is gone from the Patch tab.
+- **Trades you make in the app stay after the roster update.** A trade or Move you saved is kept in My edits and put
+  back after Patch's NHL.com roster update. If NHL.com has moved that player to a third club since, NHL.com's move
+  wins and the result says so.
+- **Installing the game from two PKG files.** If you pick the update PKG first, Setup now installs the game PKG
+  first, then the update.
+
+### New warnings in Setup and Logs
+
+- **Old AMD graphics driver.** An AMD driver older than 2.0.300 can crash NHL 19 at start (seen on an RX 580).
+  Setup warns you and Logs says to update the driver.
+- **Page file too small.** Windows' page file was too small for NHL 19 on some PCs. Setup warns and Logs shows how
+  to make it bigger.
+- **Game files that are not v1.60.** A v1.60 update installed over the original game data could crash at start.
+  Setup now says the game is not v1.60.
+- **Crash reports name the cause.** Divide-by-zero, graphics driver and page-file crashes each get their own line
+  and tip in Logs.
+
+### Emulator build 1.05
+
+- Built from the 1.04 build players use now. The texture problems of the 1.04 pack (jerseys and faces) are not in
+  it: checked at 1440p with low video memory, full match.
+- When the game crashes, the report keeps the last lines of the log and names where it crashed, so we can fix the
+  next ones faster.
+- A controller unplugged during a game no longer crashes shadPS4.
+- Online play: 1.05 players and players still on the 1.04 build play together (same CPU code).
+
+### Still open
+
+The crashes below are not fixed in this release. Please keep sending reports when they happen.
+- "SearchBinaryInfo" during an online match: the 1.05 build has a fix we did not see crash in a full match, but we
+  could not reproduce the original crash to prove it.
+- Graphics "device lost" crashes. These come from the GPU driver: update your driver first.
+- Crashes where the log stops before the crash line (older builds; 1.05 keeps the log).
+- A crash on a team's roster screen (one report) and rare franchise crashes when loading a career.
+
 ## 1.04.0 (2026-12-15)
 
 Franchise crash fixes. Windows only, as 1.03.0: the Linux AppImage and the Mac dmg stay 1.00.0.

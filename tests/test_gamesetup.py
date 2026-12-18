@@ -1194,3 +1194,61 @@ def test_pairing_never_overwrites_and_says_why(tmp_path, monkeypatch):
     with pytest.raises(gamesetup.SetupError, match='another drive .* name it NHL 19-patch'):
         gamesetup.pair_update(str(upd), str(base), running=lambda: False)
     assert upd.is_dir() and not (tmp_path / 'NHL 19-patch').exists()
+
+
+def test_a_160_sfo_over_100_data_and_an_unknown_eboot_is_not_ok(tmp_path, monkeypatch):
+    """1.05 (docs/notes/emu-7109-regressions.md): param.sfo 1.60, versioninfo NHL19_1.00, an eboot no 1.60 dump has:
+    the 1.60 patch crashed it at start (eboot+0x28ec8f2, 5 reports)."""
+    g = _game(tmp_path)
+    assert gamesetup.read_game(str(g))['ok']                    # no versioninfo: nothing to tell
+    _versioninfo(g, 'na', 'NHL19_1.00')
+    info = gamesetup.read_game(str(g))
+    assert not info['ok'] and 'data files are version 1.00' in info['problem']
+    monkeypatch.setattr(gamesetup.crossvendor, 'EBOOT_SHA256', (gamesetup.eboot_sha(str(g)),))
+    assert gamesetup.read_game(str(g))['ok']                    # the 1.60 eboot with an older ini left in plays
+    _versioninfo(g, 'na')
+    monkeypatch.setattr(gamesetup.crossvendor, 'EBOOT_SHA256', ())
+    assert gamesetup.read_game(str(g))['ok']                    # 1.60 data, any eboot: as before
+
+
+def _driver_log(tmp_path, model, driver):
+    user = tmp_path / 'user'
+    (user / 'log').mkdir(parents=True)
+    (user / gamesetup.LOG_FILE).write_text(
+        '[Loader] <Info> (shadPS4:Main) emulator.cpp:478 Run: Branch overtime-native-v3-speed\n'
+        f'[Render.Vulkan] <Info> (shadPS4:Main) vk_instance.cpp:730 CollectDeviceParameters: GPU_Model: {model}\n'
+        f'[Render.Vulkan] <Info> (shadPS4:Main) vk_instance.cpp:732 CollectDeviceParameters: GPU_Vulkan_Driver: '
+        f'{driver}\n', encoding='utf-8')
+    return gamesetup.shadnet_log(str(user))
+
+
+def test_an_old_amd_driver_gets_a_warning(tmp_path):
+    """docs/notes/rx580-div0-startup.md: RX 580 2048SP on 2.0.279 crashed at every start."""
+    log = _driver_log(tmp_path, 'AMD Radeon RX 580 2048SP', 'AMD proprietary driver 2.0.279')
+    assert log['amd_driver'] == (2, 0, 279)
+    words = gamesetup.driver_warning(log)
+    assert 'RX 580 2048SP' in words and '2.0.279' in words and 'rebadged' in words
+
+
+@pytest.mark.parametrize('model, driver', [('AMD Radeon RX 6800', 'AMD proprietary driver 2.0.353'),
+                                           ('NVIDIA GeForce RTX 5080', 'NVIDIA 591.44.0.0')])
+def test_a_current_or_other_driver_gets_none(tmp_path, model, driver):
+    assert gamesetup.driver_warning(_driver_log(tmp_path, model, driver)) == ''
+    assert gamesetup.driver_warning(None) == ''
+
+
+def test_a_small_page_file_gets_a_warning():
+    """pjkelycxqs (2026-12-16): "The paging file is too small" on a 16 GB PC; Windows' commit limit was too small."""
+    assert gamesetup.pagefile_warning((10.5, 4.0)).startswith('Windows can hand out only 10.5 GB')
+    assert 'lower Additional DMem' in gamesetup.pagefile_warning((14.0, 9.0), 3500)
+    assert gamesetup.pagefile_warning((14.0, 9.0)) == ''
+    assert gamesetup.pagefile_warning((40.0, 30.0), 3500) == ''
+    assert gamesetup.pagefile_warning(None) == ''
+
+
+def test_commit_gb_reads_this_pc():
+    got = gamesetup.commit_gb()
+    if os.name == 'nt':
+        assert got and got[0] >= got[1] > 0
+    else:
+        assert got is None

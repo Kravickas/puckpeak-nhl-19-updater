@@ -10,7 +10,7 @@ next-step note that says which button gets a move into NHL 19.
   elsewhere there; the ticked moves come over as one change. Players this app moved since the roster was opened keep
   the app's club unless ticked. Only clubs come over: ratings, names, lines and numbers of the others stay the app's.
 - The next-step note (the Players card, after a trade or game moves): Save writes the roster, NHL 19 plays the roster
-  picked in Rosters > Active Rosters. Patch is not needed for moves; with Roster update on it puts traded players back.
+  picked in Rosters > Active Rosters. Patch is not needed for moves; its Roster update keeps the saved ones (My edits, 1.05).
 """
 import os
 
@@ -192,6 +192,7 @@ class TradeCtl(Part):
                 return self._say(err.problems[0])
             ch.tab, ch.team, ch.moved = NOTE_TAB, plan.moves[0].to if plan.moves[0].to != X.FA else plan.moves[0].frm, \
                 tuple(m.game_id for m in plan.moves)
+            ch.moves = tuple((m.game_id, m.frm, m.to) for m in plan.moves)
             self.window = None
             self.note = {'session': s, 'change': ch}
         c.host.log(f'Trade: {label}')
@@ -376,11 +377,12 @@ class TradeCtl(Part):
                 plan = X.move_players(db, moves, self._deal_years(s))
                 return self._details(s, plan), plan
             try:
-                ch, _plan = s.bulk(label, work)
+                ch, plan = s.bulk(label, work)
             except X.TradeError as err:
                 imp['problems'] = err.problems
                 return self._say(err.problems[0])
             ch.tab, ch.team = NOTE_TAB, None
+            ch.moves = tuple((m.game_id, m.frm, m.to) for m in plan.moves)
             self.importing = None
             self.note = {'session': s, 'change': ch}
             rosters = c.parts.get('rosters')
@@ -460,8 +462,8 @@ class TradeCtl(Part):
         steps.append('No Patch needed: moves live in the roster save.')
         caution = ''
         if c.parts['patchall'].update_on:
-            caution = ('Careful with Patch: its Roster update re-does the teams from NHL.com and puts traded players '
-                       'back. Turn Roster update off on the Patch tab to keep your moves.')
+            caution = ('Patch\'s Roster update keeps your saved moves (My edits): a player NHL.com has moved since '
+                       'stays where NHL.com has him.')
         return {'title': title, 'steps': steps, 'caution': caution, 'unsaved': unsaved}
 
     # --- the slice ---------------------------------------------------------------------------------------------------

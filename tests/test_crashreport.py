@@ -806,3 +806,41 @@ def test_a_5xx_is_a_server_error_with_its_code(server):
     with pytest.raises(CR.ServerError) as err:
         CR.send(server.base, BODY)
     assert err.value.code == 502 and 'error 502' in str(err.value) and issubclass(CR.ServerError, CR.ReportError)
+
+
+# --- 1.05: crashes outside the game's code (docs/notes/rx580-div0-startup.md, emu-7109-regressions.md) ---------------
+DIV0 = ('[Debug] <Critical> (shadPS4:GpuCommandProcessor) signals.cpp:300 SignalHandler: Unhandled Exception code '
+        '0xc0000094 at amdvlk64.dll+0x1a2b3c (integer divide by zero)\n')
+DRIVER_DUMP = ('[Debug] <Error> (shadPS4:GpuCommandProcessor) signals.cpp:160 OvertimeCrashDump: Overtime crash at: '
+               'amdvlk64.dll+0x1a2b3c div ecx\n')
+
+
+def test_a_divide_by_zero_in_a_gpu_driver_is_a_driver_crash():
+    assert CR.crash_kind(_career_log(DIV0 + DRIVER_DUMP, 'Profile0'), 3221225620) == 'graphics driver crash'
+    assert CR.log_facts(_career_log(DIV0 + DRIVER_DUMP, 'Profile0'), 3221225620)['crash_kind'] == \
+        'graphics driver crash'
+
+
+def test_a_divide_by_zero_with_no_line_is_named_from_its_exit_code():
+    """1.02-1.04 emulators logged nothing for it (RX 580 2048SP, 5 reports 2026-12-17)."""
+    assert CR.crash_kind(_career_log(PLAY, 'Profile0'), 3221225620) == 'divide by zero'
+    assert CR.crash_kind(_career_log(DIV0, 'Profile0'), 3221225620) == 'divide by zero'
+
+
+@pytest.mark.parametrize('at', ['eboot.bin+0x39511be mov r13, [rdi+0x20]', 'shadPS4.exe+0x1234 div ecx', ''])
+def test_only_a_driver_dll_makes_a_driver_crash(at):
+    assert CR.driver_module(at) == ''
+
+
+@pytest.mark.parametrize('at, dll', [('amdvlk64.dll+0x10 div ecx', 'amdvlk64.dll'),
+                                     ('nvoglv64.dll+0x99 mov eax, [rcx]', 'nvoglv64.dll'),
+                                     ('igvk64.dll+0x5 ud2', 'igvk64.dll')])
+def test_driver_dlls_are_named(at, dll):
+    assert CR.driver_module(at) == dll
+
+
+def test_a_page_file_too_small_is_named():
+    """pjkelycxqs (Ryzen 5 5600G, 2026-12-16): MapRegion asserts, then Windows' words."""
+    end = ('[Debug] <Critical> () address_space.cpp:352 MapRegion: Assertion Failed!\n'
+           'The paging file is too small for this operation to complete.\n')
+    assert CR.crash_kind(_career_log(end, 'Profile0'), 2147483651) == 'page file too small'

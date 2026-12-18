@@ -21,6 +21,12 @@ him: the update's plan leaves him alone (made_ids), and after the update he is m
 him (a new roster, the game's own) or moved back to his club when a club league's rebuild or a release moved him,
 before his other parts go back.
 
+A player the app moved (Move / trade, Bring in game moves; 1.05) keeps a `moved` part: {'from': the club he left,
+'to': the club he went to} (team specs as `new`'s; {'fa': True} for the free agents). The update puts NHL.com's club
+back; after it he goes to `to` again when the update left him at `from` (NHL.com has not moved him since). When NHL.com
+has him at a third club, that club stays and the move is skipped with its reason. Moved back to `from` (or Undo) and
+saved, the part goes.
+
 A league the user made (League maker, v1.00.0: overtime_core.leaguemaker) is kept whole under `leagues`, by its slot
 ({'name', 'slot', 'clubs'}, as a league file holds it): after the update it is written again over the slot's places
 first, so the clubs' kept lines (keyed by the league's abbreviations) find their teams. A slot set back to the game's own
@@ -39,7 +45,9 @@ VERSION = 1
 FILE = 'edits.json'
 PARTS = ('card', 'face', 'gear')
 NEW = 'new'         # a player the user made: kept with or without other parts
-PART_WORDS = {'card': 'card', 'face': 'face & type', 'gear': 'equipment', 'lines': 'lines', NEW: 'new player'}
+MOVED = 'moved'     # a player the app moved: {'from', 'to'} team specs (1.05 B3)
+PART_WORDS = {'card': 'card', 'face': 'face & type', 'gear': 'equipment', 'lines': 'lines', NEW: 'new player',
+              MOVED: 'move'}
 MADE_CARD = ('first', 'last', 'num', 'pos', 'shoots', 'born', 'country', 'height', 'weight')
 LINES = 'lines|'     # the prefix of a team's kept lines among the rows of My edits
 LEAGUES = 'leagues'
@@ -95,7 +103,7 @@ def _retire(e):
         del card['ratings']
     if not card:
         del e['card']
-    return not e.get(NEW) and not any(e.get(part) for part in PARTS)
+    return not e.get(NEW) and not e.get(MOVED) and not any(e.get(part) for part in PARTS)
 
 
 def count(data):
@@ -202,9 +210,13 @@ def made_ids(data, s, clock):
 def team_of(s, pi):
     """His `new` part's team: {'index', 'league', 'abbr', 'name'} of his club, or {'fa': True}."""
     _, e = s.entry(pi)
-    if e is None:
+    return team_spec(s, X.FA if e is None else e['team'])
+
+
+def team_spec(s, team):
+    """A team as edits.json keeps it: {'index', 'league', 'abbr', 'name'}, or {'fa': True} for X.FA."""
+    if team == X.FA:
         return {'fa': True}
-    team = e['team']
     i = s.team_row.get(team)
     league = s.rows[TEAMS][i]['league'] if i is not None else None
     return {'index': team, 'league': league, 'abbr': s.team_abbr(team), 'name': s.team_name(team)}
@@ -301,6 +313,76 @@ def follow_made(data, s, clock):
     return n
 
 
+def _same(a, b):
+    """Two team specs name one club (or both the free agents)."""
+    if a.get('fa') or b.get('fa'):
+        return bool(a.get('fa')) and bool(b.get('fa'))
+    return (a.get('league'), a.get('abbr')) == (b.get('league'), b.get('abbr')) if a.get('abbr') else \
+        a.get('index') == b.get('index')
+
+
+def _club_word(spec):
+    return 'the free agents' if spec.get('fa') else spec.get('name') or spec.get('abbr') or 'a club'
+
+
+def record_moves(data, s, clock, moves):
+    """Keep the moves of a Move / trade change Save just wrote (`moves`: ((game_id, from team, to team),)): the club
+    he first left stays `from`, the latest `to`. A made player is left to follow_made. Returns how many changed."""
+    state = U.State(s.db)
+    n = 0
+    for gid, frm, to in moves:
+        pi = state.main_pi(gid)
+        b = s.bio(pi)[1] if pi is not None else None
+        if b is None:
+            continue
+        ident = identity(s, clock, pi)
+        key = find(data, ident)
+        e = data['players'].get(key) if key else None
+        if e is not None and e.get(NEW):
+            continue
+        if e is None:
+            key = person_key(ident['first'], ident['last'], ident['born'])
+            e = data['players'][key] = {'id': dict(ident)}
+        first, last = (e.get(MOVED) or {}).get('from') or team_spec(s, frm), team_spec(s, to)
+        if _same(first, last):
+            e.pop(MOVED, None)
+        else:
+            e[MOVED] = {'from': first, 'to': last}
+        if not any(p in e for p in PARTS + (NEW, MOVED)):
+            del data['players'][key]
+        else:
+            e['label'] = s.name(b)
+            e['team'] = 'FA' if last.get('fa') else last.get('abbr') or str(last.get('index'))
+        n += 1
+    return n
+
+
+def follow_moves(data, s, clock):
+    """The kept moves against the roster now (Save): a player back at the club he left (Undo, or moved back) loses the
+    part, one moved on since keeps his club now as `to`. Returns how many changed."""
+    if not any(e.get(MOVED) for e in data['players'].values()):
+        return 0
+    found = index(s, clock)
+    n = 0
+    for key, e in list(data['players'].items()):
+        if not e.get(MOVED):
+            continue
+        pi = locate(e, found)
+        if pi is None:
+            continue
+        now = team_of(s, pi)
+        if _same(now, e[MOVED]['from']):
+            e.pop(MOVED)
+            if not any(p in e for p in PARTS + (NEW,)):
+                del data['players'][key]
+            n += 1
+        elif not _same(now, e[MOVED]['to']):
+            e[MOVED]['to'] = now
+            e['team'] = 'FA' if now.get('fa') else now.get('abbr') or str(now.get('index'))
+            n += 1
+    return n
+
+
 def team_key(s, team):
     """(key of a team's kept lines, its league, its abbreviation): the abbreviation is only known inside a league."""
     t = s.rows[TEAMS][s.team_row[team]]
@@ -383,7 +465,7 @@ def forget(data, s, clock, items):
                 part.pop(k, None)
         if not part:
             e.pop(it['what'])
-        if not any(p in e for p in PARTS + (NEW,)):
+        if not any(p in e for p in PARTS + (NEW, MOVED)):
             del data['players'][key]
         touched.add(key)
     return len(touched)
@@ -415,6 +497,8 @@ def words(e):
         team = made.get('team') or {}
         club = 'free agent' if team.get('fa') else team.get('name') or team.get('abbr') or 'a club'
         out.append(f'new player, {club}')
+    if e.get(MOVED):
+        out.append(f"moved to {_club_word(e[MOVED]['to'])}")
     for k in RC.ORDER:
         if k in card and not (made and k in MADE_CARD):
             out.append(f'{RC.WORDS[k]} {RC.shown(k, card[k])}')
@@ -479,6 +563,23 @@ def replay(s, clock, data, model_of=lambda table: None, fold=lambda ch: None):
             out['skipped'].append({'who': who, 'part': PART_WORDS[NEW], 'why': str(err)})
             continue
         out['applied'] += 1
+        moved = moved or went
+    if moved:
+        found = index(s, clock)
+    moved = False
+    for e in kept:          # 1.05 B3: the app's moves the update took back, before the parts and the lines
+        if not e.get(MOVED) or e.get(NEW):
+            continue
+        who = e.get('label') or f"{e['id']['first']} {e['id']['last']}"
+        pi = locate(e, found)
+        if pi is None:
+            continue        # said once below with his parts
+        try:
+            went = _put_move(s, e, pi, who, fold)
+        except EditError as err:
+            out['skipped'].append({'who': who, 'part': PART_WORDS[MOVED], 'why': str(err)})
+            continue
+        out['applied'] += went
         moved = moved or went
     if moved:
         found = index(s, clock)
@@ -564,6 +665,30 @@ def _put_new(s, clock, e, pi, who, fold):
         X.move_players(db, [(gid, team)], deal_years)
         return [(f'My edits: {who}', '', 'back to his club' if team != X.FA else 'free agent again')], None
     _bulk(s, f'My edits: {who}: his club', move, fold)
+    return True
+
+
+def _put_move(s, e, pi, who, fold):
+    """A moved player back at the club the app moved him to, when the update left him at the club he left. Returns
+    whether the roster changed; raises EditError with the reason it does not."""
+    spec = e[MOVED]
+    to, frm = team_in(s, spec['to']), team_in(s, spec['from'])
+    if to is None:
+        raise EditError(f"{_club_word(spec['to']).capitalize()} is not in this roster.")
+    _, now = s.entry(pi)
+    where = now['team'] if now is not None else X.FA
+    if where == to:
+        return False
+    if frm is None or where != frm:
+        here = 'the free agents' if where == X.FA else s.team_name(where)
+        raise EditError(f'NHL.com has him with {here} now: that move stays, yours is not put back.')
+    gid = s.bio(pi)[1]['game_id']
+    deal_years = 1 + (1 if RC.expansion(s) else 0)     # as the Move / trade window's
+
+    def move(db):
+        X.move_players(db, [(gid, to)], deal_years)
+        return [(f'My edits: {who}', _club_word(spec['from']), _club_word(spec['to']))], None
+    _bulk(s, f'My edits: {who}: moved', move, fold)
     return True
 
 
