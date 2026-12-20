@@ -107,11 +107,19 @@ TRUSTED_EXES = {'fe88293d67e4e9ab6d0799ac6dcff84644def7806ff0d03b028967cbfdf0e99
                 # texture refusal) and the closed-gamepad guard. cpu_patches, linker, memory_patcher: git diff
                 # a2ed4804e none
                 '96c60a9d40530d5918ce3b8be617f19783be8153c6be91d675a5cb86aa237bff':
-                    'Overtime Native v3 1.05 d2224b4c4 (v3 a2ed4804)'}
+                    'Overtime Native v3 1.05 d2224b4c4 (v3 a2ed4804)',
+                # 1.06.0 (fork branch overtime-native-v3-106, 2422d2730): 1.05 + two texture cache fixes (a cached image
+                # grows its mips instead of being thrown away: goalie close-ups; a small GPU-drawn image with old shader
+                # bytes in its memory stays in VRAM: jersey names and numbers). cpu_patches, linker, memory_patcher: git
+                # diff d2224b4c4 none
+                '772b2d3dba25f938e446f4051c8de359c67ed0b728ed0eb8a6a7656b5b08026f':
+                    'Overtime Native v3 1.06 2422d2730 (v3 1.05 d2224b4c4)'}
 # The default builds: Overtime Native v3 on Windows from 0.99.0 (owner 2026-11-21; the speed build 85c998cb is the one
 # that shipped, 5f1d5989 was never uploaded; v2 from 2026-11-16, v1 from 0.92.0), v2 on Linux and macOS. Since 0.99.0 the
 # exe's sha is not in the tag: a lobby plays the build the player chose.
-ONLINE_EXES = {'96c60a9d40530d5918ce3b8be617f19783be8153c6be91d675a5cb86aa237bff':
+ONLINE_EXES = {'772b2d3dba25f938e446f4051c8de359c67ed0b728ed0eb8a6a7656b5b08026f':
+               'Overtime Native v3 1.06 2422d2730 (v3 1.05 d2224b4c4)',
+               '96c60a9d40530d5918ce3b8be617f19783be8153c6be91d675a5cb86aa237bff':
                'Overtime Native v3 1.05 d2224b4c4 (v3 a2ed4804)',
                'edf5e543e6b5a483d22de3f0a1f1ed16741942f0ca723a265795a10b45fed591':
                'Overtime Native v3 crash dump f9f5f9e34 (v3 a2ed4804)',

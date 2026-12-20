@@ -1746,6 +1746,7 @@ class MultiplayerCtl(Part):
             jobs.log_block(err, 'Live score reader')
             st['held'] = True
             return
+        reader.on_end = self._send_box
         with self.mlock:
             # checked again where the reader takes its place: the switch may have gone off, or a newer game's watch
             # replaced this one, while it was made (review of 05f98a6)
@@ -1759,6 +1760,21 @@ class MultiplayerCtl(Part):
         st['reader'] = reader
         if old is not None:
             old.close()             # an older game's watch that did not get to close its own
+
+    def _send_box(self, box, problems):
+        """Leagues (1.06): the score reader of an online match hands the box score it read at the game's end here
+        (in the reader's own thread; None when it could not be read or did not add up, already logged). It goes to
+        the server, filed under my latest match there; leagues export the player lines when both copies agree."""
+        if box is None:
+            return
+        ext = self.ext()[0]
+        if not ext:
+            return
+        try:
+            got = self.client().box(ext, box)
+            self.ctl.host.log(f'Multiplayer: box score sent (match {got.get("match")}).')
+        except Exception as err:    # noqa: BLE001 (offline, an older server (404), no recent match: never a broken game)
+            self.ctl.host.log(f'Multiplayer: box score not sent ({err}).')
 
     def _play_live_stop(self, st):
         reader, st['reader'] = st['reader'], None
@@ -2427,6 +2443,7 @@ class MultiplayerCtl(Part):
         except Exception as err:    # noqa: BLE001 (no reader is no live score, never a failed start)
             jobs.log_block(err, 'Live score reader')
             return None
+        reader.on_end = self._send_box
         with self.mlock:
             old, self.live_reader, self.live_for = self.live_reader, reader, key
         if old is not None:

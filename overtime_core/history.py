@@ -19,7 +19,8 @@ LEFT_AFTER = 3600       # seconds a game's own report waits for the other side b
 FORFEIT_SCORE = (1, 0)  # a match the other player quit on the ice: the one who stayed wins 1-0 (rating margin 1)
 MAX_SCORE = 99
 TEAM_TEXT = re.compile(r'^[A-Z]{2,4}$')
-STAT_KEYS = ('shots', 'shotsa', 'hits', 'pims', 'ppg', 'ppo', 'ppga', 'fow', 'fol', 'passc', 'passa', 'toa', 'bs', 'bag', 'bao')
+STAT_KEYS = ('shots', 'shotsa', 'hits', 'pims', 'ppg', 'ppo', 'ppga', 'fow', 'fol', 'passc', 'passa', 'toa', 'bs', 'bag', 'bao',
+             'shg', 'shga')   # short-handed goals for / against (1.06, for league exports; not in BOX)
 STAT_MAX = 100000      # time on attack is in seconds; nothing else comes near
 # Live match 1 of 2026-11-07 (docs/notes/game-report-fields.md): the game's `pims` is penalty time in seconds (480 with
 # four minors, matching the opponent's 4 power plays), and its `shotsa` and `fol` were 0 on both sides. So pims is kept

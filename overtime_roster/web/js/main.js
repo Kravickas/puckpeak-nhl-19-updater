@@ -25,6 +25,7 @@ export const TABS = [
   { id: 'calendar', label: 'Calendar', team: true, nosave: true },
   { id: 'office', label: 'Front office', team: true },
   { id: 'multiplayer', label: 'Multiplayer' },
+  { id: 'league', label: 'League' },
 ];
 const IDS = TABS.map((t) => t.id);
 const TEAM = new Set(TABS.filter((t) => t.team).map((t) => t.id));

@@ -16,6 +16,7 @@ from overtime_core import net
 
 TIMEOUT = 8
 CODE = re.compile(r'^[A-Za-z0-9]{3,12}$')
+LEAGUE = re.compile(r'^[a-z0-9][a-z0-9-]{1,23}$')
 
 
 class LobbyError(Exception):
@@ -47,6 +48,13 @@ def lab_url(url):
 
 # the lobby kinds this app knows: World of Chel lobbies (0.90.0) and Ones in them (1.00.0, the ones_two block)
 KINDS = ('chel', 'ones')
+
+
+def _league(lid):
+    lid = str(lid or '')
+    if not LEAGUE.match(lid):
+        raise LobbyRefused(422, 'That is not a league.')
+    return lid
 
 
 def _code(code):
@@ -179,6 +187,18 @@ class LobbyClient:
     def leave(self, code, token):
         return self._call('POST', f'/api/lobby/{_code(code)}/leave', {'token': token})
 
+    def leagues(self):
+        """The server's leagues: {leagues: [{id, name, start, end, clubs, lines}]} (1.06; an older server: 404)."""
+        return self._call('GET', '/api/leagues')
+
+    def league(self, lid):
+        """One league's public view: {league, standings, games (newest first), leaders, boxes}."""
+        return self._call('GET', f'/api/leagues/{_league(lid)}')
+
+    def league_game(self, lid, gid):
+        """One league game's player lines: {game, skaters, goalies, stars, missing}."""
+        return self._call('GET', f'/api/leagues/{_league(lid)}/game/{int(gid)}')
+
     def lobbies(self):
         """Public lobbies, quick and CHEL (each row with its `kind`); a server before 0.90.0 lists quick ones only."""
         try:
@@ -215,6 +235,11 @@ class LobbyClient:
     def privacy(self, ext, hidden):
         """Hide me from (or show me on) the public web board; my games still rate."""
         return self._call('POST', '/api/history/privacy', {'ext': ext, 'hidden': bool(hidden)})
+
+    def box(self, ext, box):
+        """The box score my app read at the end of my latest online match (boxscore.py): {match}. Leagues export
+        the player lines when both players' copies agree."""
+        return self._call('POST', '/api/history/box', {'ext': ext, 'box': box})
 
     def result(self, ext, match, team, score_for, score_against):
         """I say how match `match` ended (my team, my score, theirs); the match comes back with its result."""

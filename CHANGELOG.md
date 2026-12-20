@@ -2,6 +2,34 @@
 
 What changed in each version, for players.
 
+## 1.06.0 (2026-12-20)
+
+Leagues. Windows only, as 1.05.0: the Linux AppImage and the Mac dmg stay 1.00.0. The emulator is a new build
+(Overtime Native v3): your next Play downloads it by itself, and it plays online with 1.05.
+
+### New
+
+- **League tab.** Next to Multiplayer. Pick a league on the Overtime server and see its standings, its games day by
+  day and each game's result: score, overtime or shootout, shots, hits, power play and more. Leagues with player
+  stats on also show the leaders (points, goals, assists, goalies), the three stars and both teams' player stats.
+  Everyone can look; you do not need to be in a league.
+- **Online games count for your league by themselves.** A league admin lists the GMs and their clubs. When two of them
+  play each other online with their league clubs, the game goes into the standings. Nobody types in scores.
+- **Player stats from the game.** At the end of an online Versus game the app reads the game's own box score and sends
+  it to the Overtime server. A league counts it when both players' apps sent the same one, so both GMs need 1.06.0.
+  What is sent is listed in Multiplayer > Advanced > What the Overtime server keeps.
+- **League admin page** on the web for the people who run a league (Manage in the League tab): GMs, clubs, season
+  dates, points for a win or an overtime loss, and export to the league's own website as CSV or JSON. Want to run your
+  league on Overtime? Ask on our Discord.
+
+### Fixed
+
+- **Scrambled names and numbers on jerseys.** When the graphics card ran low on memory, the 1.05.0 emulator could garble
+  the names and numbers on the back, sleeves and shoulders until the end of the game.
+- **Goalies up close.** Pads, gloves and jerseys of goalies could lose their texture in close-up shots.
+- **Seattle check.** A custom roster without its own team tables logged an error when Overtime checked whether Seattle
+  is in it. It now simply counts as a roster without Seattle.
+
 ## 1.05.0 (2026-12-18)
 
 Crash fixes and a new emulator build. Windows only, as 1.04.0: the Linux AppImage and the Mac dmg stay 1.00.0.

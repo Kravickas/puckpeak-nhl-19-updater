@@ -2179,11 +2179,15 @@ def expansion_free_agents(db):
 
 
 def _seattle_has_players(db, team=T.SEATTLE):
+    if CUSTOM_ROSTER not in db:     # a roster without the custom team tables (the online roster's savegroup)
+        return False
     t = db[CUSTOM_ROSTER]
     return any(t.get(i, 'team') == team for i in range(t.count))
 
 
 def _seattle_row(db, team=T.SEATTLE):
+    if T.CUSTOM not in db:
+        return None
     t = db[T.CUSTOM]
     return next((i for i in range(t.count) if t.get(i, 'index') == team), None)
 
@@ -2209,8 +2213,10 @@ def expansion_active(db):
 def seattle_ready(db):
     """Whether the roster takes the 32-team switch (xmlpatch.expansion32): Seattle has players and customteams 499
     is active. The stock roster, the older default rosters (empty_expansion) and custom rosters saved before
-    expansion_active are not: New Season crashes with the switch on (ws8 run7a)."""
-    return _seattle_has_players(db) and db[T.CUSTOM].get(_seattle_row(db), 'active') == 1
+    expansion_active are not: New Season crashes with the switch on (ws8 run7a). Nor is a roster without the custom
+    team tables (a tester's RosterCustom save, 2026-12-19: the check used to fail on 'customrostertable')."""
+    row = _seattle_row(db)
+    return row is not None and _seattle_has_players(db) and db[T.CUSTOM].get(row, 'active') == 1
 
 
 def _mirror_rows(db):

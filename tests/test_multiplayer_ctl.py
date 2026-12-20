@@ -2896,6 +2896,25 @@ def test_the_lobby_game_gets_a_reader_and_its_score_goes_with_the_state_ask(mp, 
     sent = live_calls(mp)
     assert sent and sent[-1][3:] == ('live', {'score': [1, 0], 'period': 2, 'clock': 754, 'teams': ['BOS', 'TOR']})
     assert live[0].closed and mp.live_reader is None            # the game closed: the handle with it
+    assert live[0].on_end == mp._send_box                       # leagues: its box score goes to the server at the end
+
+
+def test_the_box_score_of_a_finished_match_goes_to_the_server(mp):
+    sent = []
+    mp.service.box = lambda e, box: sent.append((e, box)) or {'match': 7}
+    mp._send_box({'score': [3, 2]}, [])                         # no ShadNet id yet: nothing goes
+    mp.typed_ext = ext = 16349
+    mp._send_box(None, ['side 0: the lines make 2 goals, the score 3'])     # not kept: nothing goes
+    assert sent == []
+    mp._send_box({'score': [3, 2]}, [])
+    assert sent == [(ext, {'score': [3, 2]})]
+    assert any('box score sent (match 7)' in x for x in mp.ctl.host.lines)
+
+    def down(e, box):
+        raise LC.LobbyDown('the lobby service did not answer')
+    mp.service.box = down
+    mp._send_box({'score': [3, 2]}, [])                         # never raises into the reader's thread
+    assert any('box score not sent' in x for x in mp.ctl.host.lines)
 
 
 def test_no_score_goes_before_the_lobby_says_matched(mp, live):

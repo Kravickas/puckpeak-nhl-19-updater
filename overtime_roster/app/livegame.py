@@ -271,14 +271,15 @@ class Reader:
     default); a failed read or a value out of range stops the reader for good and closes the process handle. A catalog
     that moved (a Next round may rebuild it) gets a fresh scan, MOVES times."""
 
-    def __init__(self, pid, log_path, open_memory=None, spawn=None, clock=time.monotonic, log=None, patient=False):
+    def __init__(self, pid, log_path, open_memory=None, spawn=None, clock=time.monotonic, log=None, patient=False,
+                 sleep=time.sleep):
         self.pid, self.log_path = pid, log_path
         # patient: never give up looking (the offline recorder's reader is made at the emulator's start, and a Play
         # start can take longer than the scan window to reach a game); it keeps the last gap between scans
         self.patient = patient
         self.open_memory = open_memory or WinMemory
         self.spawn = spawn or (lambda f: threading.Thread(target=f, daemon=True, name='live-scan').start())
-        self.clock = clock
+        self.clock, self.sleep = clock, sleep
         self.log = log or (lambda text: None)
         self.lock = threading.RLock()
         self.mem = self.base = self.objs = None
@@ -290,6 +291,9 @@ class Reader:
         self.ended = False          # a game over was read: hold until the next game's clock runs
         self.unnamed = set()        # the (abbreviations, ids) pairs already logged as not named
         self.last_out = None        # the last snapshot given: logged when the game ends (the stats to check)
+        # (box, problems) -> None: called once per game, in its own thread, with the box score read at the game's end
+        # (boxscore.py; box None when it could not be read). None = no box score read.
+        self.on_end = None
 
     def snapshot(self):
         with self.lock:
@@ -306,6 +310,9 @@ class Reader:
                 if got['Game_IsGameOver'][0]:
                     if not self.ended:
                         self._log_last('the game ended')
+                        if self.on_end is not None:
+                            self.spawn(lambda score=list(got['Team_Score']), abbr=list(got['Team_AbbrName']):
+                                       self._read_box(score, abbr))
                     self.ended = True
                 if got['Game_GameTime'][0] <= 0 or got['Game_IsGameOver'][0]:
                     return None     # before the opening faceoff (the clock reads -1 there) or after the end
@@ -373,6 +380,74 @@ class Reader:
                 del self.objs[name]
                 self.log(f'live score: {name} not read any more ({err})')
         return out
+
+    def _read_box(self, score, abbr):
+        """The box score of the game that just ended (boxscore.py), handed to on_end. Like _scan it reads without the
+        lock (snapshot() answers meanwhile) and holds `scanning`, so a close() leaves the handle open to its end; any
+        failure hands on None."""
+        from . import boxscore
+        box, problems = None, ['not read']
+        with self.lock:
+            if self.stopped or self.objs is None or self.scanning:
+                return
+            self.scanning = True
+            mem, base, objs = self.mem, self.base, dict(self.objs)
+        try:
+            ids = shots = None
+            if 'Team_Id' in objs:
+                ids = _values(mem, objs['Team_Id'], 'Team_Id', base, 2)
+            if 'Team_TotalShots' in objs:
+                shots = _values(mem, objs['Team_TotalShots'], 'Team_TotalShots', base, 2)
+            found = boxscore.find(mem, base, objs['Team_AbbrName'])
+            raw = boxscore.read(mem, base, objs['Team_AbbrName'], found)
+            box, problems = boxscore.build(raw, score, shots, teams_of(abbr, ids))
+            if problems:
+                self.log('box score not kept: ' + '; '.join(problems))
+                self.log('box score arrays: ' + boxscore.describe(raw))
+                box = None
+            else:
+                self.log(f'box score read: {len(box["skaters"])} skaters, {len(box["goalies"])} goalies, '
+                         f'{box["ending"]}')
+                box['stars'] = self._wait_stars(mem, base, found, raw)
+        except Exception as err:    # noqa: BLE001 (no box score is a missing line in a league file, never a crash)
+            self.log(f'box score not read: {err}')
+            box, problems = None, [str(err)]
+        finally:
+            with self.lock:
+                self.scanning = False
+                if self.stopped:
+                    self._close_memory()
+        try:
+            self.on_end(box, problems)
+        except Exception as err:    # noqa: BLE001
+            self.log(f'box score not sent: {err}')
+
+    def _wait_stars(self, mem, base, found, raw):
+        """The three stars once the game has set them (boxscore.stars): watched until they change from the game-over
+        values and name three dressed players, for STAR_WAIT seconds. Unchanged values are kept when both readings
+        agree (boxscore.settled); else [] (the lines go without)."""
+        from . import boxscore
+        if not all(n in found for n in boxscore.STARS):
+            return []
+        first = [(raw.get(n) or [None])[0] for n in boxscore.STARS]
+        for _ in range(int(boxscore.STAR_WAIT / boxscore.STAR_GAP)):
+            self.sleep(boxscore.STAR_GAP)
+            try:
+                now = [boxscore.array(mem, found[n], n, base)[0] for n in boxscore.STARS]
+            except (OSError, ValueError, IndexError) as err:
+                self.log(f'three stars not read: {err}')
+                return []
+            if now != first:
+                got = boxscore.stars(raw, now)
+                if got is not None:
+                    self.log(f'three stars read: {now}')
+                    return got
+        got = boxscore.settled(raw, first)
+        if got is not None:
+            self.log(f'three stars read (unchanged): {first}')
+            return got
+        self.log(f'three stars not set in {boxscore.STAR_WAIT} s: {first}')
+        return []
 
     def _maybe_scan(self):
         if self.scanning or (self.last_scan is not None and

@@ -1009,6 +1009,9 @@ function Privacy() {
       <li>The name you enter here and your ShadNet account number. Other players never see the number, only your name.</li>
       <li>Every match two players start from a lobby: both names, the teams, the scores, the match rules and when it was
         played. Matches are kept so the history and the ratings add up; the server's operator can remove one.</li>
+      <li>At the end of an online Versus game, the game's box score: the teams' stats and each player's line (the roster's
+        player numbers, not names), with your ShadNet account number. If you are in a league, everyone can see your GM
+        name, club, results and those player stats in the League tab; your account number and ShadNet name stay private.</li>
       <li>Other Overtime players see your name, results and rating on their Online card. The public web board shows the same;
         with "Show me on the web board" off it shows you as "Hidden player" (your place and rating stay, so the others'
         numbers still add up).</li>

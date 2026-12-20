@@ -342,6 +342,12 @@ def test_expansion_free_agents_lists_seattle_and_keeps_it(updated):
     assert U.empty_expansion(db) == seattle and U.State(db).free >= set(seattle)  # the expansion draft's copy
 
 
+def test_a_roster_without_custom_team_tables_has_no_seattle():
+    assert U.seattle_ready({}) is False                 # no customrostertable / customteams: 31 teams, not an error
+    assert U._seattle_row({}) is None and U._seattle_has_players({}) is False
+    assert U.expansion_active({}) is None
+
+
 @pytest.mark.game
 def test_seattle_is_active_exactly_when_it_has_players(updated):
     """Season with the 32-team switch crashed on an inactive Seattle (no team-ratings entry, ws8 run7a)."""

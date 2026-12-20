@@ -41,6 +41,8 @@ Questions, news and help: **[gg.puckpeak.com](https://gg.puckpeak.com)**
   Threes and the rules, both press Ready and the app starts the match. Every human game counts toward your rank,
   with match history, World of Chel player stats (skaters and goalies apart), who is online now, lobby chat and a
   ping readout in the corner of the game.
+- 🏆 **Leagues.** Play in an online league: your games against other GMs count by themselves, and the League tab shows
+  standings, leaders and every game's box score.
 - 🏟 **32 teams and the 2026-27 season.** The Seattle Kraken and Utah in Play Now, Be a Pro and a 32 Team Expansion
   Draft Franchise; up-to-date rosters for the NHL, AHL and the European leagues; the real NHL, AHL and Liiga calendars.
   Online games download the current online roster by themselves.
@@ -87,6 +89,10 @@ Live games: with **Share my online games live** on (Multiplayer), an online matc
 the puck and the skaters are, about once a second, with the match's number only (no names, no account number).
 Anyone in the app can watch it live and replay it later. Games you play offline are recorded only on your PC.
 Multiplayer > Advanced > What the Overtime server keeps lists everything.
+
+Leagues: at the end of an online Versus game the app sends the game's box score (team stats and each player's line, with
+your ShadNet account number) to the Overtime server. A league shows its GMs' names, clubs, results and player stats to
+everyone; account numbers and ShadNet names stay private.
 
 ## 📊 Edit your roster in Excel
 

@@ -17,7 +17,7 @@ from .registry import Part
 TEAM_TABS = ('roster', 'lines', 'strategy', 'jerseys', 'calendar', 'office')
 TAB_LABELS = {'setup': 'Setup', 'patch': 'Patch', 'update': 'Patch', 'roster': 'Roster', 'lines': 'Lines',
               'strategy': 'Strategy', 'jerseys': 'Jerseys & gear', 'calendar': 'Calendar', 'office': 'Front office',
-              'multiplayer': 'Multiplayer'}
+              'multiplayer': 'Multiplayer', 'league': 'League'}
 OPEN_KINDS = ('.txt', '.log', '.html', '.htm', '.csv', '.json', '.md')  # files open_path may open (never a program)
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
 
@@ -73,6 +73,8 @@ class Shell(Part):
             c.setup.setup_refresh()
         if name == 'multiplayer':
             c.parts['multiplayer'].shown()
+        if name == 'league':
+            c.parts['league'].shown()
         c.rail.shown(name)
 
     # --- slices ------------------------------------------------------------------------------------------------------
